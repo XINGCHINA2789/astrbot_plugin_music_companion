@@ -1,0 +1,324 @@
+{
+  "enable": {
+    "description": "插件总开关",
+    "type": "bool",
+    "default": true,
+    "hint": "关闭后停用后台自主听歌与主动推歌；运行中修改即时生效。"
+  },
+  "proactive": {
+    "description": "自主听歌与定时调度",
+    "type": "object",
+    "items": {
+      "auto_listen_enabled": {
+        "description": "开启后台自主听歌循环",
+        "type": "bool",
+        "default": false,
+        "hint": "默认关闭；开启后按设定间隔自动发现、听歌评分并按门槛分享或静默记录。"
+      },
+      "interval_minutes": {
+        "description": "自主听歌间隔（分钟）",
+        "type": "int",
+        "default": 180,
+        "hint": "最小 5 分钟。"
+      },
+      "jitter_minutes": {
+        "description": "随机时间抖动（分钟）",
+        "type": "int",
+        "default": 25,
+        "hint": "每次计划在 interval ± jitter 之间随机错峰。"
+      },
+      "min_gap_seconds": {
+        "description": "两次刷歌最短间隔（秒）",
+        "type": "int",
+        "default": 30
+      },
+      "daily_listen_limit": {
+        "description": "每日听歌上限（-1 为不限）",
+        "type": "int",
+        "default": 20
+      },
+      "daily_share_limit": {
+        "description": "每日主动分享上限（-1 为不限）",
+        "type": "int",
+        "default": 5
+      },
+      "max_shares_per_session": {
+        "description": "单次刷歌最多分享首数",
+        "type": "int",
+        "default": 1
+      },
+      "allow_silent_listen": {
+        "description": "允许静默听歌（达到记录分但未达分享分时仅写记忆不打扰）",
+        "type": "bool",
+        "default": true
+      },
+      "dry_run": {
+        "description": "演练模式（仅发现、评分与日志输出，不真正外发）",
+        "type": "bool",
+        "default": false
+      },
+      "standalone_quiet_hours": {
+        "description": "独立模式本地安静时段（无 PC 时生效，如 00:00-08:00，留空不限制）",
+        "type": "string",
+        "default": "00:00-08:00"
+      },
+      "standalone_target_umos": {
+        "description": "独立模式主动推送目标会话 UMO 列表（无 PC 时必填，或通过指令订阅登记）",
+        "type": "list",
+        "default": []
+      }
+    }
+  },
+  "discovery": {
+    "description": "音源桥接与选歌策略",
+    "type": "object",
+    "items": {
+      "music_backend": {
+        "description": "音乐解析后端",
+        "type": "string",
+        "default": "auto_music_hub",
+        "options": ["auto_music_hub", "ncm_direct"],
+        "hint": "auto_music_hub 优先运行时桥接 music_hub（复用三音源与加密解析）；ncm_direct 仅直连网易云 API。"
+      },
+      "ncm_direct_api_base": {
+        "description": "直连兜底：网易云 API 地址（仅无 music_hub 时使用）",
+        "type": "string",
+        "default": "http://127.0.0.1:3000"
+      },
+      "ncm_direct_cookie": {
+        "description": "直连兜底：网易云 Cookie（仅无 music_hub 时使用，留空表示匿名）",
+        "type": "string",
+        "default": ""
+      },
+      "enabled_sources": {
+        "description": "启用的音源列表",
+        "type": "list",
+        "default": ["ncm", "qq", "kg"],
+        "hint": "可选 ncm / qq / kg。"
+      },
+      "discovery_channels": {
+        "description": "发现来源频道",
+        "type": "list",
+        "default": ["daily_recommend", "personal_fm", "recommend_playlist", "followed_artists", "interest_search"],
+        "hint": "可选 daily_recommend / personal_fm / recommend_playlist / followed_artists / toplist / interest_search。"
+      },
+      "interests": {
+        "description": "音乐兴趣关键词列表（用于探索搜索）",
+        "type": "list",
+        "default": []
+      },
+      "max_candidates_per_run": {
+        "description": "每轮送审的最大候选曲目数",
+        "type": "int",
+        "default": 8
+      },
+      "explore_rate": {
+        "description": "探索冷门/新风格比例（0.0~1.0）",
+        "type": "float",
+        "default": 0.25
+      },
+      "share_min_score": {
+        "description": "主动分享最低评分门槛（1.0~10.0）",
+        "type": "float",
+        "default": 7.5
+      },
+      "promote_min_score": {
+        "description": "写入记忆/活动的最低评分门槛（1.0~10.0）",
+        "type": "float",
+        "default": 6.0
+      },
+      "dedup_window_days": {
+        "description": "同曲目去重天数（0 表示仅当日去重）",
+        "type": "int",
+        "default": 30
+      }
+    }
+  },
+  "delivery": {
+    "description": "音乐载体、多线程下载与大文件弹性投递",
+    "type": "object",
+    "items": {
+      "preferred_quality": {
+        "description": "首选音质档位",
+        "type": "string",
+        "default": "auto",
+        "options": ["auto", "jymaster", "hires", "lossless", "320", "128"],
+        "hint": "jymaster 为超清母带（约 80~120MB）；auto 按音源默认高音质阶梯。"
+      },
+      "share_carrier_mode": {
+        "description": "音乐载体发送模式",
+        "type": "string",
+        "default": "smart_file_card_link",
+        "options": [
+          "smart_file_card_link",
+          "smart_voice_card_link",
+          "file_only",
+          "voice_only",
+          "card_only",
+          "file_and_card",
+          "message_only",
+          "off"
+        ],
+        "hint": "smart_file_card_link：优先发无加密音乐文件，失败依次降级音乐卡片、纯链接。"
+      },
+      "zero_orphan_ordering": {
+        "description": "零孤儿发送顺序（先确认角色文案送达，再附发文件/卡片）",
+        "type": "bool",
+        "default": true
+      },
+      "include_url_in_text": {
+        "description": "纯文案模式下附带歌曲直链/页面链接",
+        "type": "bool",
+        "default": true
+      },
+      "download_threads": {
+        "description": "多线程 Range 分片下载并发数（1~16）",
+        "type": "int",
+        "default": 8,
+        "hint": "针对 100MB 级母带音频自动分片并发拉取；上游不支持 Range 时自动回退单流。"
+      },
+      "download_chunk_mb": {
+        "description": "多线程分片目标块大小（MB，1~32）",
+        "type": "int",
+        "default": 4
+      },
+      "download_timeout_s": {
+        "description": "单曲下载总超时（秒）",
+        "type": "int",
+        "default": 180
+      },
+      "file_upload_timeout_s": {
+        "description": "大文件上传发送超时（秒）",
+        "type": "int",
+        "default": 180
+      },
+      "base64_inline_max_mb": {
+        "description": "Base64 内联直传阈值（MB）",
+        "type": "int",
+        "default": 18,
+        "hint": "超过此体积的文件绝不转 base64 撑爆内存，自动走本地路径 file:// 上传。"
+      },
+      "max_file_mb": {
+        "description": "允许发送的最大音频文件体积（MB，-1 表示不限制）",
+        "type": "int",
+        "default": -1
+      },
+      "oversize_strategy": {
+        "description": "文件超限或大文件拒收时的自愈策略",
+        "type": "string",
+        "default": "downgrade_quality",
+        "options": ["downgrade_quality", "transcode", "fallback_card_link", "force_send"],
+        "hint": "downgrade_quality 沿音质阶梯降档重拉；transcode 用 ffmpeg 压制；fallback_card_link 退卡片/链接；force_send 尝试直发。"
+      },
+      "transcode_format": {
+        "description": "转码目标格式（oversize_strategy=transcode 时使用）",
+        "type": "string",
+        "default": "mp3_320",
+        "options": ["flac_16bit", "mp3_320", "mp3_192"]
+      },
+      "verify_unencrypted_magic": {
+        "description": "发送前校验无加密音频魔数头（拦截加密壳或错误页）",
+        "type": "bool",
+        "default": true
+      },
+      "keep_temp_file_s": {
+        "description": "发送完成后临时文件延迟清理时间（秒）",
+        "type": "int",
+        "default": 120,
+        "hint": "给协议端留出读取磁盘上传的缓冲窗口，避免母带传输中途被删。"
+      },
+      "temp_dir": {
+        "description": "自定义临时下载目录（留空使用插件数据目录）",
+        "type": "string",
+        "default": ""
+      }
+    }
+  },
+  "llm": {
+    "description": "模型槽位与以太/ACP 兼容性",
+    "type": "object",
+    "items": {
+      "pick_provider_id": {
+        "description": "选歌与口味评分模型 Provider ID（留空用默认，建议填轻量快模型）",
+        "type": "string",
+        "default": ""
+      },
+      "judge_provider_id": {
+        "description": "角色门禁判断模型 Provider ID（留空用默认或内置规则）",
+        "type": "string",
+        "default": ""
+      },
+      "copy_provider_id": {
+        "description": "独立模式推荐语文案模型 Provider ID（有 PC 时由 PC 主链生成）",
+        "type": "string",
+        "default": ""
+      },
+      "aether_acp_stateless_bg": {
+        "description": "以太/ACP 兼容模式：后台选歌评分强制无状态隔离调用",
+        "type": "bool",
+        "default": true,
+        "hint": "不复用聊天 session_id、不注入工具集并标记后台结构化请求，触发 Aether bypass 保护 ACP 回放缓存。"
+      },
+      "llm_timeout_s": {
+        "description": "后台 LLM 调用超时（秒）",
+        "type": "int",
+        "default": 30
+      },
+      "use_host_persona_in_standalone": {
+        "description": "独立模式写推荐语时自动读取 AstrBot 默认人格",
+        "type": "bool",
+        "default": true
+      }
+    }
+  },
+  "companion": {
+    "description": "PC / MC 伴侣插件联动（全部可选，未安装自动降级）",
+    "type": "object",
+    "items": {
+      "companion_mode": {
+        "description": "伴侣联动模式",
+        "type": "string",
+        "default": "auto",
+        "options": ["auto", "force_standalone", "pc_only"],
+        "hint": "auto 检测到 PC/MC 自动启用，未安装自动降级；force_standalone 强制独立发送。"
+      },
+      "role_gate_mode": {
+        "description": "角色状态门禁模式",
+        "type": "string",
+        "default": "auto",
+        "options": ["auto", "off"],
+        "hint": "auto 有 PC 查睡眠/忙碌/冷却状态，无 PC 走本地安静时段。"
+      },
+      "record_pc_activity": {
+        "description": "写入 PC 角色活动轨迹（W3 RoleActivity）",
+        "type": "bool",
+        "default": true
+      },
+      "record_memory": {
+        "description": "写入长期记忆（PC W2 MemoryPushPort / MC 直写兜底）",
+        "type": "bool",
+        "default": true
+      },
+      "daily_memory_write_cap": {
+        "description": "每日记忆与活动写入上限（-1 为不限，0 关闭）",
+        "type": "int",
+        "default": 3
+      },
+      "companion_delivery_wait_s": {
+        "description": "等待 PC 主动文案送达的超时（秒）",
+        "type": "float",
+        "default": 35.0
+      },
+      "owner_only_browse_tool": {
+        "description": "限制 LLM 主动刷歌工具仅限主人/管理员私聊调用",
+        "type": "bool",
+        "default": true
+      },
+      "owner_user_ids": {
+        "description": "手动指定主人用户 ID 列表（留空自动读取 PC 绑定目标或 AstrBot 管理员）",
+        "type": "list",
+        "default": []
+      }
+    }
+  }
+}
