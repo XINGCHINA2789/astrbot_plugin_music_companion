@@ -15,7 +15,6 @@ import logging
 import os
 import re
 import shutil
-import socket
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -121,7 +120,8 @@ def verify_audio_file_magic(path: Path) -> tuple[bool, str]:
         return False, f"io_error:{exc}"
 
 
-def _is_private_or_loopback_host(host: str) -> bool:
+async def _is_private_or_loopback_host(host: str) -> bool:
+    """异步 DNS 解析并检查目标主机是否为内网或回环地址（不阻塞事件循环）。"""
     h = (host or "").strip().lower()
     if not h:
         return True
@@ -133,7 +133,8 @@ def _is_private_or_loopback_host(host: str) -> bool:
     except ValueError:
         pass
     try:
-        infos = socket.getaddrinfo(h, None)
+        loop = asyncio.get_running_loop()
+        infos = await loop.getaddrinfo(h, None)
         for info in infos:
             addr = info[4][0]
             ip = ipaddress.ip_address(addr)
@@ -162,10 +163,10 @@ async def download_audio_multithread(
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError(f"不支持的下载协议：{parsed.scheme}")
-    if not allow_private_hosts and _is_private_or_loopback_host(parsed.hostname or ""):
+    if not allow_private_hosts and await _is_private_or_loopback_host(parsed.hostname or ""):
         raise ValueError("拒绝访问内网或回环地址（SSRF 防护）")
 
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(dest_dir.mkdir, parents=True, exist_ok=True)
     headers = {"User-Agent": _DEFAULT_UA}
     if referer:
         headers["Referer"] = referer
@@ -191,7 +192,7 @@ async def download_audio_multithread(
         try:
             head_resp = await client.head(url)
             if head_resp.status_code < 400:
-                if not allow_private_hosts and _is_private_or_loopback_host(
+                if not allow_private_hosts and await _is_private_or_loopback_host(
                     head_resp.url.host or ""
                 ):
                     raise ValueError("重定向目标命中内网地址（SSRF 防护）")
@@ -282,42 +283,49 @@ async def download_audio_multithread(
                     timeout=float(timeout_s),
                 )
             except BaseException:
-                _safe_unlink(tmp_path)
+                await asyncio.to_thread(_safe_unlink, tmp_path)
                 raise
         else:
-            # 单流下载回退
+            # 单流下载回退（按 1MB 缓冲走线程池落盘，不阻塞事件循环）
             try:
                 async def _single_stream() -> None:
+                    await asyncio.to_thread(_init_empty_file, tmp_path)
+                    buf = bytearray()
                     async with client.stream("GET", url) as resp:
                         resp.raise_for_status()
-                        with tmp_path.open("wb") as f:
-                            async for piece in resp.aiter_bytes(256 * 1024):
-                                f.write(piece)
+                        async for piece in resp.aiter_bytes(256 * 1024):
+                            buf.extend(piece)
+                            if len(buf) >= 1024 * 1024:
+                                chunk = bytes(buf)
+                                buf.clear()
+                                await asyncio.to_thread(_append_bytes, tmp_path, chunk)
+                    if buf:
+                        await asyncio.to_thread(_append_bytes, tmp_path, bytes(buf))
 
                 await asyncio.wait_for(_single_stream(), timeout=float(timeout_s))
             except BaseException:
-                _safe_unlink(tmp_path)
+                await asyncio.to_thread(_safe_unlink, tmp_path)
                 raise
 
-    actual_size = tmp_path.stat().st_size
+    actual_size = await asyncio.to_thread(_file_size, tmp_path)
     if actual_size < 256:
-        _safe_unlink(tmp_path)
+        await asyncio.to_thread(_safe_unlink, tmp_path)
         raise RuntimeError(f"下载文件异常过小（{actual_size} B）")
     if total_size > 0 and actual_size != total_size:
-        _safe_unlink(tmp_path)
+        await asyncio.to_thread(_safe_unlink, tmp_path)
         raise RuntimeError(f"下载文件完整性校验失败：期望 {total_size} B 实际 {actual_size} B")
 
     detected_ext = preferred_ext.lstrip(".").lower() or "mp3"
     if verify_magic:
         ok, magic_info = await asyncio.to_thread(verify_audio_file_magic, tmp_path)
         if not ok:
-            _safe_unlink(tmp_path)
+            await asyncio.to_thread(_safe_unlink, tmp_path)
             raise RuntimeError(f"音频无加密魔数校验未通过：{magic_info}")
         detected_ext = magic_info
 
     clean_stem = _SAFE_STEM_RE.sub("_", filename_stem).strip(". ")[:64] or "track"
     final_path = dest_dir / f"{clean_stem}_{int(time.time() * 1000)}.{detected_ext}"
-    tmp_path.replace(final_path)
+    await asyncio.to_thread(tmp_path.replace, final_path)
 
     return DownloadResult(
         path=final_path,
@@ -327,6 +335,20 @@ async def download_audio_multithread(
         threads_used=threads_used,
         elapsed_s=round(time.monotonic() - started, 2),
     )
+
+
+def _init_empty_file(path: Path) -> None:
+    with path.open("wb"):
+        pass
+
+
+def _append_bytes(path: Path, data: bytes) -> None:
+    with path.open("ab") as f:
+        f.write(data)
+
+
+def _file_size(path: Path) -> int:
+    return path.stat().st_size
 
 
 def _write_slice(path: Path, offset: int, data: bytes) -> None:
