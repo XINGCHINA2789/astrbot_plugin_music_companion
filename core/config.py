@@ -204,11 +204,11 @@ class MusicCompanionConfig:
     keep_temp_file_s: int = 120
     temp_dir: str = ""
 
-    # 4. 模型槽位与以太/ACP 兼容
+    # 4. 模型槽位与 ACP 会话缓存隔离
     pick_provider_id: str = ""
     judge_provider_id: str = ""
     copy_provider_id: str = ""
-    aether_acp_stateless_bg: bool = True
+    acp_stateless_bg: bool = True
     llm_timeout_s: int = 30
     use_host_persona_in_standalone: bool = True
 
@@ -300,7 +300,7 @@ class MusicCompanionConfig:
             pick_provider_id=_as_str(llm, "pick_provider_id", ""),
             judge_provider_id=_as_str(llm, "judge_provider_id", ""),
             copy_provider_id=_as_str(llm, "copy_provider_id", ""),
-            aether_acp_stateless_bg=_as_bool(llm, "aether_acp_stateless_bg", True),
+            acp_stateless_bg=_as_bool(llm, "acp_stateless_bg", True),
             llm_timeout_s=_as_int(llm, "llm_timeout_s", 30, lo=5, hi=300),
             use_host_persona_in_standalone=_as_bool(llm, "use_host_persona_in_standalone", True),
             # companion

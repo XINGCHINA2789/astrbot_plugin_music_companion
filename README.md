@@ -19,22 +19,24 @@
 
 普通的点歌插件通常是「你点一首 → 它发一首」，缺乏陪伴感与记忆连续性；而许多自主互动插件又强绑定特定伴侣框架，普通用户装不上。
 
-**Music Companion** 参考了成熟的陪伴型自主浏览架构，同时坚持两大底层原则：
+**Music Companion** 坚持两大底层原则：
 
-1. **普通用户 100% 开箱即用（零硬依赖通用降级）**：不需要强装任何其他伴侣插件；缺哪环自动平滑降级，装了哪些生态插件就自动解锁哪些高阶联动。
+1. **普通用户 100% 开箱即用（零硬依赖通用降级）**：不需要强装任何其他插件；缺哪环自动平滑降级，装了哪些生态插件就自动解锁哪些高阶联动。
 2. **一切能力皆为用户可选项**：从发现音源、音质档位、载体形式、多线程分片数、大文件超限策略、独立模型槽位到记忆写入上限，全部暴露在面板配置中，按需自由开关。
 
 ---
 
-## 🧩 生态联动与通用降级矩阵
+## 🔗 可桥接支持的开源生态插件一览
 
-| 可选生态组件 | 已安装（自动联动） | 未安装（普通用户自动降级） |
-|---|---|---|
-| **`astrbot_plugin_music_hub`** | 运行期零侵入复用三音源（网易云 / QQ 音乐 / 酷狗）、登录态、音质阶梯（`jymaster` / `master` / `flac`）与加密/解灰解析 | 支持切换 `ncm_direct` 直连自建网易云 API（地址 + Cookie），不装 `music_hub` 也能跑 |
-| **`astrbot_plugin_private_companion`（PC）** | 自动启用 PC 角色状态门禁（睡眠/忙碌/勿扰/冷却）→ Path 1A 主动联系（零孤儿送达顺序）→ 写 W3 `RoleActivity` 活动轨迹 | 自动切换独立模式：本地安静时段作息保护 + 读取 AstrBot 默认人格写推荐语 + 原生 `context.send_message` 推送 |
-| **`astrbot_plugin_memory_companion`（MC）** | PC 在场经 W2 `MemoryPushPort` 推送进 MC；无 PC 时直连 MC `record_persona_life`（带幂等防重） | 静默跳过 MC 写入，本地 SQLite 完整保留听歌历史、去重与口味统计 |
-| **`aether_sandbox` + `antigravity_acp`** | 主动文案与工具回复走主聊天链顺滑过 Hook；后台选歌评分支持独立快模型或无状态隔离（自动触发 Aether `bypass_background_utility`，保护 ACP 缓存与回放） | 任意 AstrBot 标准 Chat Provider 原生直通 |
-| **IM 平台（OneBot / QQ / Telegram / Discord 等）** | OneBot 支持大文件 `upload_private_file` / `upload_group_file` 直传与原生音乐卡片 | 自动回退通用 `Comp.File` / `Comp.Record` / 纯文本+链接 |
+本插件通过**运行期零硬依赖反射**自动探测并桥接以下开源插件（**全部为可选项，不装也能独立运行**）：
+
+| 插件名称 | GitHub 仓库 | 它是什么 / 干什么用的 | 桥接后解锁的能力 | 未安装时的通用降级 |
+|---|---|---|---|---|
+| **Music Hub 聚合点歌**<br>`astrbot_plugin_music_hub` | [wbndmqaq/astrbot_plugin_music_hub](https://github.com/wbndmqaq/astrbot_plugin_music_hub) | QQ 音乐 / 酷狗 / 网易云三平台聚合点歌与音源管理插件，提供三音源扫码登录、音质阶梯、加密与解灰解析 | 零侵入复用三音源登录态、日推/私人FM/歌单/关注歌手新歌发现与 `jymaster`/`master`/`flac` 无加密流解析 | 切换 `ncm_direct` 直连自建网易云 API（地址 + Cookie）独立运行 |
+| **我会永远陪着你（PC）**<br>`astrbot_plugin_private_companion` | [menglimi/astrbot_plugin_private_companion](https://github.com/menglimi/astrbot_plugin_private_companion) | AstrBot 私人陪伴核心插件，负责角色作息/睡眠/忙碌状态管理、主动联系调度与角色日常活动轨迹 | 启用角色睡眠/忙碌/冷却门禁 → 经 PC Path 1A 主动联系由主对话链自然发推荐语（零孤儿送达顺序）→ 写入 W3 角色活动轨迹（日记/状态页可见） | 自动降级为独立模式：本地安静时段作息保护 + 读取 AstrBot 默认人格写推荐语 + 原生 `context.send_message` 推送 |
+| **我会牢牢记住你（MC）**<br>`astrbot_plugin_memory_companion` | [menglimi/astrbot_plugin_memory_companion](https://github.com/menglimi/astrbot_plugin_memory_companion) | AstrBot 长期记忆与摘要检索插件，负责将对话与角色生活事件沉淀为长期记忆并在后续聊天自动召回 | 听歌/推歌经历幂等写入长期记忆（PC 在场走 W2 `MemoryPushPort`，无 PC 时直连 `record_persona_life`），以后聊天提到这首歌她能真正记得 | 静默跳过外部记忆写入，本地 SQLite 仍完整保留听歌历史、去重与口味偏好 |
+| **Antigravity ACP**<br>`astrbot_plugin_antigravity_acp` | [sl251/astrbot_plugin_antigravity_acp](https://github.com/sl251/astrbot_plugin_antigravity_acp) | 免反代官方 AGY CLI 直连插件，将 Gemini 作为 AstrBot 主聊天模型，支持会话级持久化缓存复用 | 主动文案与工具回复走主聊天链顺滑复用缓存；后台选歌评分强制无状态隔离（不串 `session_id`、不塞大段上下文），避免污染主会话缓存 | 任意 AstrBot 标准 Chat Provider 原生直通 |
+| **IM 平台适配** | OneBot / QQ / Telegram / Discord / WebChat 等 | AstrBot 接入的各类聊天平台适配器 | OneBot 平台支持大文件 `upload_private_file` / `upload_group_file` 本地路径直传与原生音乐卡片 | 自动回退通用 `Comp.File` / `Comp.Record` / 纯文本 + 链接 |
 
 ---
 
@@ -59,8 +61,8 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 
 ## 🎯 三套推荐配置（直接抄作业）
 
-### 1. 普通用户开箱方案（无 PC / 无 MC）
-- `discovery.music_backend`: `auto_music_hub`（若已装 `music_hub`）或 `ncm_direct`（填网易云 API 地址与 Cookie）
+### 1. 普通用户开箱方案（不装任何其他伴侣插件）
+- `discovery.music_backend`: 已装 [Music Hub](https://github.com/wbndmqaq/astrbot_plugin_music_hub) 填 `auto_music_hub`；未装则选 `ncm_direct` 并填自建网易云 API 地址与 Cookie
 - `proactive.standalone_quiet_hours`: `"00:00-08:00"`（夜间不打扰）
 - 在需要接收推歌的私聊或群聊里发送 **`/听歌订阅`**
 - 按需打开 `proactive.auto_listen_enabled = true` 即可定时收歌，或随时发 **`/刷歌`** 手动来一首！
@@ -71,15 +73,16 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 - `delivery.download_threads`: `8`（支持 1–16 线程 HTTP Range 分片并发下载）
 - `delivery.base64_inline_max_mb`: `18`（超过 18MB 绝不转 base64 撑爆内存，自动走磁盘路径上传）
 - `delivery.max_file_mb`: `-1`（不限制，或自定义如 `120`）
-- `delivery.oversize_strategy`: `downgrade_quality`（若超限或协议端拒收，自动按 `jymaster → hires → lossless → 320 → 128` 优雅降档，绝不直接报错）
+- `delivery.oversize_strategy`: `downgrade_quality`（超限或协议端拒收时，自动按 `jymaster → hires → lossless → 320 → 128` 优雅降档，绝不直接报错）
 - `delivery.verify_unencrypted_magic`: `true`（发送前校验无加密音频魔数头，拦截 `.ncm`/`.kgm` 加密壳与错误页）
 
-### 3. PC + MC + Aether / ACP 全栈陪伴方案
-- `companion.companion_mode`: `auto`、`companion.role_gate_mode`: `auto`
-- `companion.record_pc_activity`: `true`、`companion.record_memory`: `true`
-- `delivery.zero_orphan_ordering`: `true`（先由 PC 主对话链发出角色推荐语并确认送达，再附发音频文件/卡片，杜绝孤儿文件）
+### 3. 全栈陪伴方案（桥接 Music Hub + PC + MC + ACP）
+- `discovery.music_backend`: `auto_music_hub`（复用 [Music Hub](https://github.com/wbndmqaq/astrbot_plugin_music_hub) 三音源）
+- `companion.companion_mode`: `auto`、`companion.role_gate_mode`: `auto`（自动联动 [我会永远陪着你](https://github.com/menglimi/astrbot_plugin_private_companion)）
+- `companion.record_pc_activity`: `true`、`companion.record_memory`: `true`（同步写入 [我会牢牢记住你](https://github.com/menglimi/astrbot_plugin_memory_companion)）
+- `delivery.zero_orphan_ordering`: `true`（先由 PC 主对话链发出推荐语并确认送达，再附发无加密音频文件/卡片）
 - `llm.pick_provider_id`: 填入轻量快模型（如 `deepseek/deepseek-flash`），零占用主聊天模型额度
-- `llm.aether_acp_stateless_bg`: `true`（即使未填独立模型，后台选歌也强制 `session_id=None / contexts=[] / func_tool=None` + 后台 JSON 标记，零干扰 ACP 会话缓存）
+- `llm.acp_stateless_bg`: `true`（针对 [Antigravity ACP](https://github.com/sl251/astrbot_plugin_antigravity_acp) 与主会话强制无状态隔离，零干扰主对话缓存）
 
 ---
 
@@ -132,10 +135,10 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 
 ---
 
-## ⚙️ 全量配置项速查（`_conf_schema.json`）
+## ⚙️ 全量配置项说明（同步标注各桥接插件用途）
 
 <details>
-<summary>点击展开查看全部 6 大分组配置项与默认值</summary>
+<summary>点击展开查看全部 6 大分组配置项、默认值及所桥接插件说明</summary>
 
 ### 顶层开关
 | 配置键 | 默认值 | 说明 |
@@ -154,17 +157,19 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 | `max_shares_per_session` | `1` | 单次刷歌最多分享首数 |
 | `allow_silent_listen` | `true` | 达记录分但未达分享分时静默听歌只写记忆 |
 | `dry_run` | `false` | 演练模式（仅选歌评分，不外发不落库） |
-| `standalone_quiet_hours` | `"00:00-08:00"` | 无 PC 时的本地安静时段（支持跨午夜，留空不限） |
-| `standalone_target_umos` | `[]` | 独立模式手动指定的推送目标 UMO 列表 |
+| `standalone_quiet_hours` | `"00:00-08:00"` | 未安装 [我会永远陪着你（PC）](https://github.com/menglimi/astrbot_plugin_private_companion) 时的本地安静时段（支持跨午夜，留空不限） |
+| `standalone_target_umos` | `[]` | 独立模式手动指定的推送目标 UMO 列表（也可通过 `/听歌订阅` 自动登记） |
 
 ### 2. `discovery`（音源桥接与选歌策略）
+> **涉及桥接插件**：[**Music Hub 聚合点歌**](https://github.com/wbndmqaq/astrbot_plugin_music_hub)（`astrbot_plugin_music_hub`）—— QQ / 酷狗 / 网易云三平台聚合点歌插件，负责维护三音源登录态、音质阶梯与无加密/解灰流解析。
+
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `music_backend` | `"auto_music_hub"` | `auto_music_hub`（优先桥接 `music_hub`）/ `ncm_direct`（网易云直连） |
-| `ncm_direct_api_base` | `"http://127.0.0.1:3000"` | 网易云直连兜底 API 地址 |
-| `ncm_direct_cookie` | `""` | 网易云直连兜底 Cookie |
-| `enabled_sources` | `["ncm", "qq", "kg"]` | 启用音源多选 |
-| `discovery_channels` | `["daily_recommend", "personal_fm", "recommend_playlist", "followed_artists", "interest_search"]` | 发现频道多选 |
+| `music_backend` | `"auto_music_hub"` | `auto_music_hub`：优先运行期桥接 [Music Hub](https://github.com/wbndmqaq/astrbot_plugin_music_hub) 复用三音源与加密解析；未安装或选 `ncm_direct` 时走下方网易云直连兜底 |
+| `ncm_direct_api_base` | `"http://127.0.0.1:3000"` | 无 Music Hub 时的网易云直连兜底 API 地址 |
+| `ncm_direct_cookie` | `""` | 无 Music Hub 时的网易云直连兜底 Cookie |
+| `enabled_sources` | `["ncm", "qq", "kg"]` | 启用音源多选（需对应音源在 Music Hub 中可用） |
+| `discovery_channels` | `["daily_recommend", "personal_fm", "recommend_playlist", "followed_artists", "interest_search"]` | 发现频道多选（日推 / 私人FM / 推荐歌单 / 关注歌手新歌 / 榜单 / 兴趣搜索） |
 | `interests` | `[]` | 音乐兴趣关键词列表 |
 | `max_candidates_per_run` | `8` | 每轮送审的最大候选曲目数 |
 | `explore_rate` | `0.25` | 冷门/新风格探索比例（`0.0~1.0`） |
@@ -175,11 +180,11 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 ### 3. `delivery`（载体、多线程下载与大文件策略）
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `preferred_quality` | `"auto"` | `auto` / `jymaster` / `hires` / `lossless` / `320` / `128` |
+| `preferred_quality` | `"auto"` | `auto` / `jymaster`（超清母带）/ `hires` / `lossless` / `320` / `128` |
 | `share_carrier_mode` | `"smart_file_card_link"` | `smart_file_card_link` / `smart_voice_card_link` / `file_only` / `voice_only` / `card_only` / `file_and_card` / `message_only` / `off` |
 | `zero_orphan_ordering` | `true` | 零孤儿顺序：确认角色文案送达后再附发文件/卡片 |
 | `include_url_in_text` | `true` | 纯文案模式是否附带歌曲链接 |
-| `download_threads` | `8` | Range 多线程并发数（`1~16`） |
+| `download_threads` | `8` | HTTP Range 多线程并发数（`1~16`） |
 | `download_chunk_mb` | `4` | 分片目标块大小（MB，`1~32`） |
 | `download_timeout_s` | `180` | 单曲下载总超时（秒） |
 | `file_upload_timeout_s` | `180` | 大文件上传超时（秒） |
@@ -191,27 +196,33 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 | `keep_temp_file_s` | `120` | 上传后临时文件延迟清理时间（秒） |
 | `temp_dir` | `""` | 自定义临时下载目录（留空使用插件数据目录） |
 
-### 4. `llm`（模型槽位与以太/ACP 兼容）
+### 4. `llm`（模型槽位与 ACP 会话缓存隔离）
+> **涉及桥接插件**：[**Antigravity ACP**](https://github.com/sl251/astrbot_plugin_antigravity_acp)（`astrbot_plugin_antigravity_acp`）—— 官方 AGY CLI 直连主模型插件，支持会话级持久化缓存复用；开启下方无状态隔离可避免后台选歌污染主对话缓存。
+
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `pick_provider_id` | `""` | 选歌评分模型 ID（留空用默认，建议填快模型） |
+| `pick_provider_id` | `""` | 选歌评分模型 ID（留空用默认，建议填轻量快模型） |
 | `judge_provider_id` | `""` | 门禁判断模型 ID |
-| `copy_provider_id` | `""` | 独立模式推荐语文案模型 ID |
-| `aether_acp_stateless_bg` | `true` | 后台选歌评分强制无状态隔离与 Aether bypass 标记 |
+| `copy_provider_id` | `""` | 独立模式推荐语文案模型 ID（装了 PC 时由 PC 主对话链生成） |
+| `acp_stateless_bg` | `true` | 针对 [Antigravity ACP](https://github.com/sl251/astrbot_plugin_antigravity_acp) 及常规主会话的后台隔离：不传聊天 `session_id`、不注入工具集并标记后台结构化请求，保护主会话缓存 |
 | `llm_timeout_s` | `30` | 后台 LLM 超时（秒） |
 | `use_host_persona_in_standalone` | `true` | 独立模式自动注入 AstrBot 默认人格 |
 
-### 5. `companion`（PC / MC 伴侣联动）
+### 5. `companion`（伴侣与记忆插件联动，未安装自动降级）
+> **涉及桥接插件**：
+> - [**我会永远陪着你（PC）**](https://github.com/menglimi/astrbot_plugin_private_companion)（`astrbot_plugin_private_companion`）：私人陪伴核心插件，提供角色睡眠/忙碌/冷却状态、主动联系（Path 1A）与角色活动轨迹（W3 `RoleActivity`）。
+> - [**我会牢牢记住你（MC）**](https://github.com/menglimi/astrbot_plugin_memory_companion)（`astrbot_plugin_memory_companion`）：长期记忆插件，负责持久化记住角色听过/推过的歌曲，便于后续聊天自然回忆。
+
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `companion_mode` | `"auto"` | `auto` / `force_standalone` / `pc_only` |
-| `role_gate_mode` | `"auto"` | `auto` / `off` |
-| `record_pc_activity` | `true` | 写入 PC W3 `RoleActivity` |
-| `record_memory` | `true` | 写入长期记忆（PC W2 `MemoryPushPort` / MC 直写兜底） |
-| `daily_memory_write_cap` | `3` | 每日记忆写入上限（`-1` 不限，`0` 关闭） |
-| `companion_delivery_wait_s` | `35.0` | 零孤儿等待 PC 文案送达超时（秒） |
+| `companion_mode` | `"auto"` | `auto`（自动探测并桥接 [PC](https://github.com/menglimi/astrbot_plugin_private_companion) / [MC](https://github.com/menglimi/astrbot_plugin_memory_companion)，未安装自动降级）/ `force_standalone` / `pc_only` |
+| `role_gate_mode` | `"auto"` | `auto`（有 [PC](https://github.com/menglimi/astrbot_plugin_private_companion) 查角色睡眠/忙碌/冷却，无 PC 自动退回本地安静时段）/ `off` |
+| `record_pc_activity` | `true` | 将听歌/推歌经历写入 [PC](https://github.com/menglimi/astrbot_plugin_private_companion) 角色活动轨迹（W3 `RoleActivity`），未安装自动跳过 |
+| `record_memory` | `true` | 将听歌/推歌经历幂等写入 [MC](https://github.com/menglimi/astrbot_plugin_memory_companion) 长期记忆（有 PC 走 W2 推送，无 PC 时直写 MC），未安装自动跳过 |
+| `daily_memory_write_cap` | `3` | 每日记忆与活动写入上限（`-1` 不限，`0` 关闭） |
+| `companion_delivery_wait_s` | `35.0` | 等待 [PC](https://github.com/menglimi/astrbot_plugin_private_companion) 主动文案送达的超时（秒，配合零孤儿发送顺序） |
 | `owner_only_browse_tool` | `true` | 限制 `music_hub_proactive_browse` 仅主人/管理员可调 |
-| `owner_user_ids` | `[]` | 手动指定主人用户 ID 列表（留空自动识别） |
+| `owner_user_ids` | `[]` | 手动指定主人用户 ID 列表（留空自动读取 PC 绑定目标或 AstrBot 管理员） |
 
 </details>
 
@@ -223,15 +234,15 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 astrbot_plugin_music_companion/
 ├── main.py                      # 插件入口、LLM 工具与通用指令
 ├── metadata.yaml                # AstrBot 插件市场元数据
-├── _conf_schema.json            # 全可选项配置 Schema
+├── _conf_schema.json            # 全可选项配置 Schema（含各桥接插件说明）
 ├── requirements.txt             # 运行依赖（httpx, aiosqlite）
 ├── core/
 │   ├── config.py                # 强类型全可选项配置解析
 │   ├── store.py                 # 异步 SQLite 状态与去重存储
-│   ├── source_bridge.py         # music_hub 零侵入三音源桥接 + 网易云直连兜底
+│   ├── source_bridge.py         # Music Hub 零侵入三音源桥接 + 网易云直连兜底
 │   ├── downloader.py            # HTTP Range 多线程分片下载 + 魔数校验 + ffmpeg 转码
 │   ├── delivery.py              # 多载体投递链与大文件弹性自愈
-│   ├── llm_helper.py            # 以太 Aether / ACP 无状态后台调用与 <think> 清洗
+│   ├── llm_helper.py            # ACP 无状态后台调用与 <think> 清洗
 │   ├── role_gate.py             # PC 角色状态门禁 + 无 PC 本地作息降级
 │   ├── companion_bridge.py      # PC Path 1A 主动联系 + W2/W3 + MC 直写兜底
 │   └── proactive.py             # 自主听歌编排器与后台持久化调度循环
@@ -251,6 +262,10 @@ pytest -p no:cacheprovider -v tests/
 ## 📄 开源协议与致谢
 
 - 本项目采用 **[MIT License](./LICENSE)** 开源。
-- 致谢与生态互操作声明：
-  - [`astrbot_plugin_music_hub`](https://github.com/wbndmqaq/astrbot_plugin_music_hub)（MIT License）：本插件优先在运行期零侵入桥接其三音源管理、登录态与音质解析能力，不捆绑其源码及外部音乐 API 服务；
-  - [`AstrBot`](https://github.com/AstrBotDevs/AstrBot) 及社区伴侣生态插件（`private_companion`、`memory_companion`、`video_watch`、`aether_sandbox`、`antigravity_acp`）提供的扩展契约与设计灵感。
+- 致谢以下开源项目提供的扩展契约、三音源能力与架构灵感：
+  - [AstrBot](https://github.com/AstrBotDevs/AstrBot) — 核心 AI Agent 聊天框架
+  - [Music Hub 聚合点歌 (`astrbot_plugin_music_hub`)](https://github.com/wbndmqaq/astrbot_plugin_music_hub)（MIT License）— 运行期零侵入桥接其三音源与音质解析能力（不捆绑其源码及外部音乐 API 服务）
+  - [我会永远陪着你 (`astrbot_plugin_private_companion`)](https://github.com/menglimi/astrbot_plugin_private_companion) — 私人陪伴与主动联系扩展契约
+  - [我会牢牢记住你 (`astrbot_plugin_memory_companion`)](https://github.com/menglimi/astrbot_plugin_memory_companion) — 长期记忆外部写入契约
+  - [我会陪你刷视频 (`astrbot_plugin_video_watch`)](https://github.com/mofei-114/astrbot_plugin_video_watch) — 陪伴级自主浏览、角色门禁与零孤儿投递架构灵感
+  - [Antigravity ACP (`astrbot_plugin_antigravity_acp`)](https://github.com/sl251/astrbot_plugin_antigravity_acp) — 会话缓存复用与后台无状态隔离兼容参考

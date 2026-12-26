@@ -1,13 +1,11 @@
-"""后台 LLM 调用封装（深度兼容以太 Aether Sandbox Hook 与 Antigravity ACP）。
+"""后台 LLM 调用封装（支持独立快模型槽位与 Antigravity ACP 主会话缓存隔离）。
 
 核心兼容设计：
 1. 优先走用户单独配置的轻量模型槽位（pick_provider_id / judge_provider_id / copy_provider_id），
    不占用昂贵的 ACP 主聊天模型；
-2. 即使落回默认模型（可能是 agy_acp），开启 aether_acp_stateless_bg 时强制无状态隔离：
+2. 即使落回默认模型（如 agy_acp），开启 acp_stateless_bg 时强制无状态隔离：
    - 不传主聊天 session_id、不传历史 contexts、不注入 func_tool、不挂主对话 abort_signal；
-   - 后台结构化选歌/评分请求带清晰 JSON 后台标记，自然命中 Aether 的
-     `_evaluate_gate_bypass -> bypass_background_utility`，绝不误入 tool_tunnel
-     或污染 `_ACP_SYNTHETIC_REPLAY_CACHE`；
+   - 后台结构化选歌/评分请求带清晰 JSON 后台标记，避免干扰主聊天会话缓存；
 3. 自动清洗 `<think>...</think>` 与 Markdown 代码围栏，超限/异常严格 fail-open。
 """
 
@@ -111,13 +109,13 @@ async def invoke_stateless_llm(
     provider_id: str = "",
     expect_json: bool = False,
 ) -> str | None:
-    """无状态调用后台 LLM（严格隔离主会话、兼容以太 Hook 与 ACP 缓存、fail-open）。"""
+    """无状态调用后台 LLM（严格隔离主会话、保护 ACP 缓存、fail-open）。"""
     if context is None:
         return None
 
     eff_sys = system_prompt.strip()
-    if expect_json and config.aether_acp_stateless_bg:
-        # 明确后台结构化 JSON 任务语义，确保 Aether 识别为 background utility 走直通
+    if expect_json and config.acp_stateless_bg:
+        # 明确后台结构化 JSON 任务语义，隔离主对话上下文
         bg_guard = (
             "[Background Utility Task: Structured JSON Classification/Scoring] "
             "仅返回严格 JSON 对象，不要输出多余解释。"

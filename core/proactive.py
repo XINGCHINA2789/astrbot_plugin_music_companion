@@ -3,7 +3,7 @@
 完整串联：
 1. 后台定时循环（interval ± jitter，持久化 next_listen_at 跨重载防丢失）；
 2. 角色状态门禁（有 PC 查睡眠/忙碌/冷却，无 PC 走本地作息静默；主人刷歌可绕过意愿拦截）；
-3. 多音源候选拉取 → 去重 → 后台无状态 LLM 挑歌评分（兼容 Aether/ACP）；
+3. 多音源候选拉取 → 去重 → 后台无状态 LLM 挑歌评分（隔离主会话与 ACP 缓存）；
 4. 高分主动分享（零孤儿顺序：文案确认送达 → 附发无加密母带文件/卡片/语音）与中分静默听歌；
 5. W2/W3 与 MC 长期记忆闭环写入。
 """
@@ -380,7 +380,7 @@ class MusicProactiveOrchestrator:
                         notes=["拉取到的候选歌曲近期均已听过/推过"],
                     )
 
-            # 4. 后台无状态 LLM 选歌评分（兼容 Aether/ACP）
+            # 4. 后台无状态 LLM 选歌评分（隔离主会话与 ACP 缓存）
             picked, score, taste_reason = await self._pick_and_score_song(fresh, keyword=keyword)
 
             if eff_dry:
@@ -533,6 +533,6 @@ class MusicProactiveOrchestrator:
             "download_threads": self.config.download_threads,
             "max_file_mb": self.config.max_file_mb,
             "oversize_strategy": self.config.oversize_strategy,
-            "aether_acp_stateless_bg": self.config.aether_acp_stateless_bg,
+            "acp_stateless_bg": self.config.acp_stateless_bg,
             "next_listen_at": self._next_listen_at,
         }

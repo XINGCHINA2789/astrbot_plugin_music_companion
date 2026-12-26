@@ -4,7 +4,7 @@
 1. Schema 与全可选项配置解析边界；
 2. 真实本地 HTTP Range 多线程分片下载、单流回退与无加密魔数校验（拦截加密壳/错误页）；
 3. 大文件绕过 base64 直传磁盘路径、超限自动降档音质自愈与 smart 载体瀑布降级；
-4. 以太 Aether / ACP 兼容：后台无状态隔离（session_id=None/contexts=[]/func_tool=None）与 <think> 清洗；
+4. Antigravity ACP 兼容：后台无状态隔离（session_id=None/contexts=[]/func_tool=None）与 <think> 清洗；
 5. 普通用户通用降级（无 PC、无 MC、本地跨午夜安静时段门禁）与 PC+MC 全栈联动（Path 1A + 零孤儿 + W2/W3 + MC 直写兜底）；
 6. 主人 LLM 工具 `music_hub_proactive_browse` 权限校验与精简 JSON 输出。
 """
@@ -128,7 +128,7 @@ def test_schema_valid_and_config_all_options_and_fallbacks() -> None:
             },
             "llm": {
                 "pick_provider_id": "deepseek/deepseek-flash",
-                "aether_acp_stateless_bg": True,
+                "acp_stateless_bg": True,
             },
             "unknown_legacy_section": {"foo": "bar"},
         }
@@ -307,7 +307,7 @@ async def test_large_file_bypasses_base64_and_oversize_auto_downgrades(tmp_path:
 
 
 @pytest.mark.asyncio
-async def test_aether_acp_stateless_llm_isolation_and_think_cleaning() -> None:
+async def test_acp_stateless_llm_isolation_and_think_cleaning() -> None:
     captured_kwargs: dict[str, Any] = {}
 
     class _FakeProvider:
@@ -321,7 +321,7 @@ async def test_aether_acp_stateless_llm_isolation_and_think_cleaning() -> None:
         def get_using_provider(self) -> Any:
             return _FakeProvider()
 
-    cfg = MusicCompanionConfig.from_mapping({"llm": {"aether_acp_stateless_bg": True}})
+    cfg = MusicCompanionConfig.from_mapping({"llm": {"acp_stateless_bg": True}})
     raw = await invoke_stateless_llm(
         _FakeCtx(),
         cfg,

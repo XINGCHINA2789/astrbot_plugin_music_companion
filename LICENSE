@@ -27,5 +27,5 @@ Acknowledgements & Interoperability Notices:
 - Designed to optionally bridge `astrbot_plugin_music_hub` (MIT License, Copyright (c) 2026 wbndm)
   at runtime without bundling its source code or third-party music API services.
 - Optionally integrates at runtime with `astrbot_plugin_private_companion`,
-  `astrbot_plugin_memory_companion`, `astrbot_plugin_aether_sandbox`, and
-  `astrbot_plugin_antigravity_acp` via zero-hard-dependency reflection with full standalone fallback.
+  `astrbot_plugin_memory_companion`, and `astrbot_plugin_antigravity_acp` via
+  zero-hard-dependency reflection with full standalone fallback.

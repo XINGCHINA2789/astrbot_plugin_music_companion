@@ -2,7 +2,7 @@
 
 提供：
 - 后台自主听歌循环（对标 video_watch，支持 PC 角色门禁与无 PC 通用降级）
-- 主人指令刷歌 LLM 工具 `music_hub_proactive_browse`（自然融入主对话，天然兼容以太/ACP/PC/MC）
+- 主人指令刷歌 LLM 工具 `music_hub_proactive_browse`（自然融入主对话，兼容 PC / MC / ACP）
 - 通用聊天指令：`/刷歌`、`/推首歌`、`/听歌订阅`、`/听歌退订`、`/听歌状态`
 """
 
@@ -61,7 +61,7 @@ except ImportError:  # pragma: no cover - 脱离 AstrBot 的纯单测环境兜�
 @register(
     PLUGIN_NAME,
     "miyasakiasuna",
-    "音乐陪伴桥接与自主听歌插件（多线程母带无加密下载 + 全可选项载体 + PC/MC/以太兼容 + 通用降级）",
+    "音乐陪伴桥接与自主听歌插件（多线程母带无加密下载 + 全可选项载体 + Music Hub/PC/MC/ACP 桥接 + 通用降级）",
     PLUGIN_VERSION,
 )
 class MusicCompanionPlugin(Star):
@@ -244,7 +244,7 @@ class MusicCompanionPlugin(Star):
             f"- 伴侣桥接：PC={'已连接' if snap['pc_connected'] else '独立降级'} / MC={'已连接' if snap['mc_connected'] else '未安装'}",
             f"- 音质与载体：{snap['preferred_quality']} / {snap['share_carrier_mode']}",
             f"- 下载与大文件：{snap['download_threads']} 线程 | 上限 {snap['max_file_mb']}MB | 超限策略 {snap['oversize_strategy']}",
-            f"- 以太/ACP 后台隔离：{'开启' if snap['aether_acp_stateless_bg'] else '关闭'}",
+            f"- ACP 后台无状态隔离：{'开启' if snap['acp_stateless_bg'] else '关闭'}",
             f"- 今日统计：听歌 {usage['listens']} 首 | 分享 {usage['shares']} 首 | 记忆写入 {usage['memory_writes']} 条",
         ]
         yield event.plain_result("\n".join(lines))

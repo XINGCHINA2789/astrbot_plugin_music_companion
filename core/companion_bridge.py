@@ -5,7 +5,7 @@
   未安装任何伴侣插件时 100% 静默降级为普通用户独立模式；
 - 主动联系双轨投递：
   - Path 1A（有 PC）：核验 proactive.contact 授权 → 提交推歌主动意图，由 PC 主对话链
-    自然经过以太 Aether Hook 与 ACP 缓存复用生成角色推荐语；支持 wait_for_companion_delivery
+    自然复用主会话与 ACP 缓存生成角色推荐语；支持 wait_for_companion_delivery
     零孤儿确认后再附发无加密母带文件/音乐卡片！
   - Path 1B（无 PC / force_standalone）：自动调用无状态 LLM + AstrBot 默认人格写推荐语，
     通过 context.send_message 推送至已登记目标会话 UMO；
@@ -300,7 +300,7 @@ class MusicCompanionBridge:
         carrier_will_follow: bool = False,
         target_umos_override: list[str] | None = None,
     ) -> ProactiveTextResult:
-        """执行主动推歌文案投递：优先走 PC 主对话链（天然过 Aether/ACP），无 PC 降级独立模式。"""
+        """执行主动推歌文案投递：优先走 PC 主对话链（天然复用主会话与 ACP 缓存），无 PC 降级独立模式。"""
         api = self.discover_pc_api()
         if api is not None:
             res = await self._submit_via_pc(

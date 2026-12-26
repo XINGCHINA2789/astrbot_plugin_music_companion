@@ -70,7 +70,7 @@
     }
   },
   "discovery": {
-    "description": "音源桥接与选歌策略",
+    "description": "音源桥接与选歌策略（可桥接 Music Hub 聚合点歌）",
     "type": "object",
     "items": {
       "music_backend": {
@@ -78,7 +78,7 @@
         "type": "string",
         "default": "auto_music_hub",
         "options": ["auto_music_hub", "ncm_direct"],
-        "hint": "auto_music_hub 优先运行时桥接 music_hub（复用三音源与加密解析）；ncm_direct 仅直连网易云 API。"
+        "hint": "auto_music_hub 优先运行期桥接「Music Hub 聚合点歌」(astrbot_plugin_music_hub，https://github.com/wbndmqaq/astrbot_plugin_music_hub，负责 QQ/酷狗/网易云三音源登录态、音质阶梯与加密/解灰解析)；未安装或选 ncm_direct 时自动走下方网易云 API 直连兜底。"
       },
       "ncm_direct_api_base": {
         "description": "直连兜底：网易云 API 地址（仅无 music_hub 时使用）",
@@ -235,7 +235,7 @@
     }
   },
   "llm": {
-    "description": "模型槽位与以太/ACP 兼容性",
+    "description": "模型槽位与 ACP 会话缓存隔离",
     "type": "object",
     "items": {
       "pick_provider_id": {
@@ -249,15 +249,15 @@
         "default": ""
       },
       "copy_provider_id": {
-        "description": "独立模式推荐语文案模型 Provider ID（有 PC 时由 PC 主链生成）",
+        "description": "独立模式推荐语文案模型 Provider ID（已装「我会永远陪着你」时由其主链生成）",
         "type": "string",
         "default": ""
       },
-      "aether_acp_stateless_bg": {
-        "description": "以太/ACP 兼容模式：后台选歌评分强制无状态隔离调用",
+      "acp_stateless_bg": {
+        "description": "ACP / 主会话无状态隔离：后台选歌评分强制无状态调用",
         "type": "bool",
         "default": true,
-        "hint": "不复用聊天 session_id、不注入工具集并标记后台结构化请求，触发 Aether bypass 保护 ACP 回放缓存。"
+        "hint": "针对「Antigravity ACP」(astrbot_plugin_antigravity_acp，https://github.com/sl251/astrbot_plugin_antigravity_acp，AGY CLI 直连主模型插件，支持会话缓存复用) 与常规主会话做隔离：后台选歌不复用聊天 session_id、不注入工具集并标记后台结构化请求，防止污染主会话缓存。"
       },
       "llm_timeout_s": {
         "description": "后台 LLM 调用超时（秒）",
@@ -272,7 +272,7 @@
     }
   },
   "companion": {
-    "description": "PC / MC 伴侣插件联动（全部可选，未安装自动降级）",
+    "description": "伴侣与记忆插件联动（可选桥接「我会永远陪着你」与「我会牢牢记住你」，未安装自动降级）",
     "type": "object",
     "items": {
       "companion_mode": {
@@ -280,24 +280,26 @@
         "type": "string",
         "default": "auto",
         "options": ["auto", "force_standalone", "pc_only"],
-        "hint": "auto 检测到 PC/MC 自动启用，未安装自动降级；force_standalone 强制独立发送。"
+        "hint": "auto 自动探测并桥接「我会永远陪着你」(astrbot_plugin_private_companion，https://github.com/menglimi/astrbot_plugin_private_companion，私人陪伴与主动联系核心插件) 与「我会牢牢记住你」(astrbot_plugin_memory_companion，https://github.com/menglimi/astrbot_plugin_memory_companion，长期记忆与摘要检索插件)；未安装时自动降级为普通用户独立模式；force_standalone 强制独立运行。"
       },
       "role_gate_mode": {
         "description": "角色状态门禁模式",
         "type": "string",
         "default": "auto",
         "options": ["auto", "off"],
-        "hint": "auto 有 PC 查睡眠/忙碌/冷却状态，无 PC 走本地安静时段。"
+        "hint": "auto：已安装「我会永远陪着你」(private_companion) 时自动读取角色睡眠/忙碌/勿扰/冷却状态决定是否听歌；未安装时自动退回 proactive.standalone_quiet_hours 本地安静时段。"
       },
       "record_pc_activity": {
-        "description": "写入 PC 角色活动轨迹（W3 RoleActivity）",
+        "description": "写入「我会永远陪着你」角色活动轨迹（W3 RoleActivity）",
         "type": "bool",
-        "default": true
+        "default": true,
+        "hint": "将听歌/推歌经历写入 private_companion 的角色活动记录，使状态页、日记等模块可见；未安装该插件时自动跳过。"
       },
       "record_memory": {
-        "description": "写入长期记忆（PC W2 MemoryPushPort / MC 直写兜底）",
+        "description": "写入长期记忆（桥接「我会牢牢记住你」memory_companion）",
         "type": "bool",
-        "default": true
+        "default": true,
+        "hint": "将听过/推过的歌曲幂等写入「我会牢牢记住你」(astrbot_plugin_memory_companion，https://github.com/menglimi/astrbot_plugin_memory_companion)，供角色后续聊天自然回忆（有 PC 走 W2 推送，无 PC 时直写 MC）；未安装时自动跳过。"
       },
       "daily_memory_write_cap": {
         "description": "每日记忆与活动写入上限（-1 为不限，0 关闭）",
@@ -305,9 +307,10 @@
         "default": 3
       },
       "companion_delivery_wait_s": {
-        "description": "等待 PC 主动文案送达的超时（秒）",
+        "description": "等待「我会永远陪着你」主动文案送达的超时（秒）",
         "type": "float",
-        "default": 35.0
+        "default": 35.0,
+        "hint": "配合 delivery.zero_orphan_ordering 使用：等待 private_companion 确认文字送达后再附发无加密音频文件或卡片。"
       },
       "owner_only_browse_tool": {
         "description": "限制 LLM 主动刷歌工具仅限主人/管理员私聊调用",
@@ -315,7 +318,7 @@
         "default": true
       },
       "owner_user_ids": {
-        "description": "手动指定主人用户 ID 列表（留空自动读取 PC 绑定目标或 AstrBot 管理员）",
+        "description": "手动指定主人用户 ID 列表（留空自动读取 private_companion 绑定目标或 AstrBot 管理员）",
         "type": "list",
         "default": []
       }
