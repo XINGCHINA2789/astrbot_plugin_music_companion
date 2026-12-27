@@ -263,6 +263,10 @@ pytest -p no:cacheprovider -v tests/
 
 ## 🧾 更新日志
 
+- **`v0.1.7`**（2026-12-27）：
+  - 新增 QQ 音乐下载 `https → http` 自动兜底重试并回写 `music_hub.mark_https_failure`，彻底解决 QQ CDN 节点 HTTPS 证书/404 导致下载失败的问题；
+  - 补齐 QQ 音乐（日推 + 推荐歌单 `songlist_songs`）与酷狗音乐（日推 + 私人 FM + 关注歌手新歌）日常自主发现通道，未登录音源自动静默跳过零刷屏；
+  - 补齐酷狗音乐单曲网页链接（`https://www.kugou.com/song/#hash=...`），在纯链接推送模式下三音源均有完整可点击链接。
 - **`v0.1.6`**（2026-12-27）：
   - 全面升级长期记忆防污染护栏（对标 `video_watch`）：强制 `[第三方听歌记录，非角色亲身经历]` 纯客观曲目元数据前缀（绝不写入主观评语）、新增 `memory_min_score`（默认 `8.5`）高分晋升门槛、新增 `skip_memory_in_foreground`（默认 `true`，前台聊天刷歌不重复写长期记忆）、每日上限收紧至 `2` 条并压低写入权重（`0.38 / 0.44`）；
   - 对齐 `private_companion` 7.x W3 `RoleActivity` 活动记录幂等与通知流程；

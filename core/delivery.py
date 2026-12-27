@@ -312,9 +312,9 @@ class MusicCarrierDeliverer:
             ):
                 return None, current_stream.quality_label or current_stream.quality, all_paths
 
-            try:
-                dl = await download_audio_multithread(
-                    current_stream.url,
+            async def _dl_once(target_url: str) -> DownloadResult:
+                return await download_audio_multithread(
+                    target_url,
                     self._temp_dir,
                     filename_stem=f"{song.source}_{song.sid}",
                     preferred_ext=current_stream.ext,
@@ -325,18 +325,42 @@ class MusicCarrierDeliverer:
                     verify_magic=self.config.verify_unencrypted_magic,
                     allow_private_hosts=self._allow_private_hosts,
                 )
+
+            try:
+                dl = await _dl_once(current_stream.url)
                 all_paths.append(dl.path)
             except Exception as exc:
-                logger.warning(
-                    "%s 下载 %s (%s) 失败：%s", TAG, song.name, current_stream.quality, exc
-                )
-                if lower_queue:
-                    next_q = lower_queue.pop(0)
-                    current_stream = await self._source_bridge.resolve_stream(
-                        song, preferred_quality=next_q
+                # QQ 音乐部分 CDN 节点 HTTPS 证书与 IP 不匹配或 404，自动回写标记并切 HTTP 重试
+                if song.source == "qq" and current_stream.url.lower().startswith("https://"):
+                    self._source_bridge.mark_https_failure(song, current_stream.url)
+                    http_url = "http://" + current_stream.url[8:]
+                    try:
+                        logger.info(
+                            "%s QQ 音源 %s HTTPS 下载失败（%s），自动切 HTTP 兜底重试",
+                            TAG,
+                            song.name,
+                            type(exc).__name__,
+                        )
+                        dl = await _dl_once(http_url)
+                        all_paths.append(dl.path)
+                    except Exception as exc2:
+                        logger.warning(
+                            "%s QQ 音源 %s HTTP 兜底下载仍失败：%s", TAG, song.name, exc2
+                        )
+                        dl = None
+                else:
+                    dl = None
+                    logger.warning(
+                        "%s 下载 %s (%s) 失败：%s", TAG, song.name, current_stream.quality, exc
                     )
-                    continue
-                return None, current_stream.quality_label or current_stream.quality, all_paths
+                if dl is None:
+                    if lower_queue:
+                        next_q = lower_queue.pop(0)
+                        current_stream = await self._source_bridge.resolve_stream(
+                            song, preferred_quality=next_q
+                        )
+                        continue
+                    return None, current_stream.quality_label or current_stream.quality, all_paths
 
             # 实际落盘体积达标，或配置不限制 / 强制发送
             if max_bytes <= 0 or dl.size_bytes <= max_bytes or strategy == "force_send":

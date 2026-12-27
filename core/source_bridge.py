@@ -295,10 +295,28 @@ class MusicSourceBridge:
                     return True
             return True
 
+        def _src_has_cookie(src: str) -> bool:
+            cookie_fn = getattr(cfg, "src_cookie", None)
+            if callable(cookie_fn):
+                try:
+                    return bool(str(cookie_fn(src) or "").strip())
+                except Exception:
+                    return True
+            return True
+
+        def _log_channel_err(label: str, exc: Exception) -> None:
+            msg = str(exc)
+            if any(tok in msg for tok in ("需登录", "需要登录", "未登录", "扫码", "login")):
+                logger.debug("%s %s未登录，已跳过：%s", TAG, label, exc)
+            else:
+                logger.warning("%s %s失败（已跳过）：%s", TAG, label, exc)
+
         # 显式关键词搜索（如主人说“去刷点周杰伦/摇滚/日语歌”）
         if keyword.strip():
             for src in sources:
                 if not _src_ok(src):
+                    continue
+                if src == "kg" and not _src_has_cookie("kg"):
                     continue
                 try:
                     songs, real_src = await hub.search_songs(keyword.strip(), src, limit=min(12, limit))
@@ -309,33 +327,41 @@ class MusicSourceBridge:
                         if cand:
                             out.append(cand)
                 except Exception as exc:
-                    logger.warning("%s music_hub 搜索 %s 失败（已跳过）：%s", TAG, src, exc)
+                    _log_channel_err(f"music_hub 搜索 {src} ", exc)
             return out
 
-        # 常规多通道自主发现
-        if "daily_recommend" in channels and _src_ok("ncm"):
-            try:
-                ncm = hub.client_of("ncm")
-                rows = await ncm.daily_recommend()
-                for raw in rows or ():
-                    cand = _normalize_song_dict(raw, source="ncm", channel="daily_recommend")
-                    if cand:
-                        out.append(cand)
-            except Exception as exc:
-                logger.warning("%s 拉取网易云日推失败（已跳过）：%s", TAG, exc)
+        # 常规多通道自主发现（支持网易云 / QQ 音乐 / 酷狗，未登录源自动静默跳过）
+        if "daily_recommend" in channels:
+            for src in ("ncm", "qq", "kg"):
+                if not _src_ok(src) or not _src_has_cookie(src):
+                    continue
+                try:
+                    cli = hub.client_of(src)
+                    fn = getattr(cli, "daily_recommend", None)
+                    if callable(fn):
+                        rows = await fn()
+                        for raw in rows or ():
+                            cand = _normalize_song_dict(raw, source=src, channel="daily_recommend")
+                            if cand:
+                                out.append(cand)
+                except Exception as exc:
+                    _log_channel_err(f"拉取 {src} 日推", exc)
 
-        if "personal_fm" in channels and _src_ok("ncm"):
-            try:
-                ncm = hub.client_of("ncm")
-                fm_fn = getattr(ncm, "personal_fm", None)
-                if callable(fm_fn):
-                    rows = await fm_fn()
-                    for raw in rows or ():
-                        cand = _normalize_song_dict(raw, source="ncm", channel="personal_fm")
-                        if cand:
-                            out.append(cand)
-            except Exception as exc:
-                logger.warning("%s 拉取网易云私人 FM 失败（已跳过）：%s", TAG, exc)
+        if "personal_fm" in channels:
+            for src in ("ncm", "kg"):
+                if not _src_ok(src) or not _src_has_cookie(src):
+                    continue
+                try:
+                    cli = hub.client_of(src)
+                    fm_fn = getattr(cli, "personal_fm", None)
+                    if callable(fm_fn):
+                        rows = await fm_fn()
+                        for raw in rows or ():
+                            cand = _normalize_song_dict(raw, source=src, channel="personal_fm")
+                            if cand:
+                                out.append(cand)
+                except Exception as exc:
+                    _log_channel_err(f"拉取 {src} 私人 FM", exc)
 
         if "recommend_playlist" in channels and _src_ok("ncm"):
             try:
@@ -365,31 +391,52 @@ class MusicSourceBridge:
                                 if cand:
                                     out.append(cand)
             except Exception as exc:
-                logger.warning("%s 拉取推荐歌单失败（已跳过）：%s", TAG, exc)
+                _log_channel_err("拉取网易云推荐歌单", exc)
 
-        if "followed_artists" in channels and _src_ok("kg"):
+        if "recommend_playlist" in channels and _src_ok("qq"):
             try:
-                cookie_fn = getattr(cfg, "src_cookie", None)
-                kg_cookie = str(cookie_fn("kg") or "").strip() if callable(cookie_fn) else "unknown"
-                if kg_cookie:
-                    kg = hub.client_of("kg")
-                    fn = getattr(kg, "followed_new_songs", None)
-                    if callable(fn):
-                        rows = await fn(20)
-                        for raw in rows or ():
-                            cand = _normalize_song_dict(raw, source="kg", channel="followed_artists")
-                            if cand:
-                                out.append(cand)
+                qq = hub.client_of("qq")
+                rec_fn = getattr(qq, "recommend_playlists", None)
+                pl_fn = getattr(qq, "songlist_songs", None)
+                if callable(rec_fn) and callable(pl_fn):
+                    pls = await rec_fn()
+                    if pls:
+                        picked_pl = self._rng.choice(list(pls)[:6])
+                        pl_id = str(picked_pl.get("id") or "").strip()
+                        if pl_id:
+                            detail = await pl_fn(pl_id, 12)
+                            tracks = (
+                                detail[1]
+                                if isinstance(detail, tuple) and len(detail) >= 2
+                                else detail
+                            )
+                            for raw in list(tracks or ())[:12]:
+                                cand = _normalize_song_dict(
+                                    raw, source="qq", channel="recommend_playlist"
+                                )
+                                if cand:
+                                    out.append(cand)
             except Exception as exc:
-                msg = str(exc)
-                if any(tok in msg for tok in ("需登录", "未登录", "扫码", "login")):
-                    logger.debug("%s 酷狗未登录，跳过关注歌手新歌：%s", TAG, exc)
-                else:
-                    logger.warning("%s 拉取酷狗关注歌手新歌失败（已跳过）：%s", TAG, exc)
+                _log_channel_err("拉取 QQ 推荐歌单", exc)
+
+        if "followed_artists" in channels and _src_ok("kg") and _src_has_cookie("kg"):
+            try:
+                kg = hub.client_of("kg")
+                fn = getattr(kg, "followed_new_songs", None)
+                if callable(fn):
+                    rows = await fn(20)
+                    for raw in rows or ():
+                        cand = _normalize_song_dict(raw, source="kg", channel="followed_artists")
+                        if cand:
+                            out.append(cand)
+            except Exception as exc:
+                _log_channel_err("拉取酷狗关注歌手新歌", exc)
 
         if "interest_search" in channels and self.config.interests:
             kw = self._rng.choice(list(self.config.interests))
-            avail_srcs = [s for s in sources if _src_ok(s)]
+            avail_srcs = [
+                s for s in sources if _src_ok(s) and (s != "kg" or _src_has_cookie("kg"))
+            ]
             if avail_srcs:
                 src = self._rng.choice(avail_srcs)
                 try:
@@ -401,7 +448,7 @@ class MusicSourceBridge:
                         if cand:
                             out.append(cand)
                 except Exception as exc:
-                    logger.warning("%s 兴趣探索搜索失败（已跳过）：%s", TAG, exc)
+                    _log_channel_err("兴趣探索搜索", exc)
 
         return out
 
@@ -463,6 +510,16 @@ class MusicSourceBridge:
                 except Exception as exc:
                     logger.debug("%s 网易云直连兴趣搜索失败：%s", TAG, exc)
         return out
+
+    def mark_https_failure(self, song: SongCandidate, url: str) -> None:
+        """通知 music_hub 记录 QQ 音乐 HTTPS 失败标记，便于后续取流自动回退 HTTP。"""
+        hub = self.discover_music_hub_service()
+        fn = getattr(hub, "mark_https_failure", None) if hub is not None else None
+        if callable(fn):
+            try:
+                fn({"source": song.source, "sid": song.sid}, url)
+            except Exception:
+                pass
 
     async def resolve_stream(
         self,

@@ -47,6 +47,8 @@ class SongCandidate:
             return f"https://music.163.com/song?id={self.sid}"
         if self.source == "qq" and self.sid:
             return f"https://y.qq.com/n/ryqq/songDetail/{self.sid}"
+        if self.source == "kg" and self.sid:
+            return f"https://www.kugou.com/song/#hash={self.sid}"
         return ""
 
     def to_compact_dict(self) -> dict[str, Any]:

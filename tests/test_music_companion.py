@@ -830,3 +830,87 @@ async def test_memory_anti_pollution_gates_boundary_and_daily_cap(tmp_path: Path
         assert len(mc_calls) == 2
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_qq_https_to_http_fallback_and_three_source_channels_and_kg_url(tmp_path: Path) -> None:
+    """回归：酷狗网页链接、QQ/酷狗日常通道（未登录静默跳过）、QQ 下载 https->http 兜底。"""
+    # 1) 酷狗单曲链接
+    kg_song = SongCandidate(source="kg", sid="AF31AEBBE9E7FB6D", name="测试歌", artist="歌手")
+    assert kg_song.canonical_url() == "https://www.kugou.com/song/#hash=AF31AEBBE9E7FB6D"
+
+    # 2) 三音源日常发现 + 未登录酷狗静默跳过
+    kg_daily_called = {"count": 0}
+
+    class _FakeQqCli:
+        async def daily_recommend(self) -> list[dict[str, Any]]:
+            return [{"source": "qq", "sid": "Q001", "name": "QQ日推", "artist": "A", "dtMs": 200000}]
+
+        async def recommend_playlists(self) -> list[dict[str, Any]]:
+            return [{"id": "qpl-1", "name": "QQ精选"}]
+
+        async def songlist_songs(self, pid: str, limit: int = 30) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+            assert pid == "qpl-1"
+            return {"id": pid}, [{"source": "qq", "sid": "Q002", "name": "QQ歌单曲", "artist": "B", "dtMs": 180000}]
+
+    class _FakeKgCli:
+        async def daily_recommend(self) -> list[dict[str, Any]]:
+            kg_daily_called["count"] += 1
+            return [{"source": "kg", "sid": "K001", "name": "酷狗日推", "artist": "C", "dtMs": 210000}]
+
+        async def personal_fm(self) -> list[dict[str, Any]]:
+            return [{"source": "kg", "sid": "K002", "name": "酷狗FM", "artist": "D", "dtMs": 190000}]
+
+    class _MultiHub:
+        def __init__(self, logged_cookies: dict[str, str]) -> None:
+            self.config = types.SimpleNamespace(
+                src_enabled=lambda s: s in ("qq", "kg"),
+                src_cookie=lambda s: logged_cookies.get(s, ""),
+            )
+            self.https_failures: list[tuple[dict[str, Any], str]] = []
+
+        def client_of(self, s: str) -> Any:
+            return _FakeQqCli() if s == "qq" else _FakeKgCli()
+
+        def mark_https_failure(self, song_dict: dict[str, Any], url: str) -> None:
+            self.https_failures.append((song_dict, url))
+
+    # 酷狗未登录时自动跳过日推，QQ 已登录则正常拉取日推 + 歌单
+    hub_partial = _MultiHub({"qq": "uin=123"})
+    sb1 = MusicSourceBridge(None, MusicCompanionConfig.from_mapping({}), music_hub_service=hub_partial)
+    cands1 = await sb1.discover_candidates(
+        sources=("qq", "kg"), channels=("daily_recommend", "recommend_playlist"), limit=20
+    )
+    assert {c.sid for c in cands1} == {"Q001", "Q002"}
+    assert kg_daily_called["count"] == 0
+
+    # 酷狗登录后日推 + 私人 FM 均可发现
+    hub_full = _MultiHub({"qq": "uin=123", "kg": "token=abc"})
+    sb2 = MusicSourceBridge(None, MusicCompanionConfig.from_mapping({}), music_hub_service=hub_full)
+    cands2 = await sb2.discover_candidates(
+        sources=("qq", "kg"), channels=("daily_recommend", "personal_fm"), limit=20
+    )
+    assert {c.sid for c in cands2} == {"Q001", "K001", "K002"}
+
+    # 3) QQ 音乐 HTTPS 下载失败自动切 HTTP 兜底并回写 mark_https_failure
+    payload = _make_fake_flac(64 * 1024)
+    srv, http_url, _ = _start_range_http_server(payload, support_range=False)
+    https_url = "https://" + http_url[len("http://") :]
+    try:
+        cfg = MusicCompanionConfig.from_mapping({"delivery": {"keep_temp_file_s": 10}})
+        sb_qq = MusicSourceBridge(None, cfg, music_hub_service=hub_full)
+        dlv = MusicCarrierDeliverer(None, cfg, sb_qq, tmp_path / "qq_dl", allow_private_hosts=True)
+        qq_song = SongCandidate(source="qq", sid="0039MnYb0qxYhV", name="晴天", artist="周杰伦")
+        stream = ResolvedStream(
+            url=https_url, source="qq", quality="128", quality_label="标准 128K", ext="flac"
+        )
+        dl, _q, paths = await dlv._download_with_oversize_healing(qq_song, stream)
+        assert dl is not None
+        assert dl.size_bytes == len(payload)
+        assert len(hub_full.https_failures) == 1
+        assert hub_full.https_failures[0][1] == https_url
+        for p in paths:
+            p.unlink(missing_ok=True)
+        await dlv.close()
+    finally:
+        srv.shutdown()
