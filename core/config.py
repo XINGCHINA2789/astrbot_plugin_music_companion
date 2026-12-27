@@ -14,7 +14,7 @@ from . import VALID_SOURCES
 
 UNLIMITED_CAP = -1
 
-VALID_BACKENDS = frozenset({"auto_music_hub", "ncm_direct"})
+VALID_BACKENDS = frozenset({"auto_music_hub", "ncm_direct", "kg_direct", "direct_multi"})
 VALID_DISCOVERY_CHANNELS = frozenset(
     {
         "daily_recommend",
@@ -172,6 +172,8 @@ class MusicCompanionConfig:
     music_backend: str = "auto_music_hub"
     ncm_direct_api_base: str = "http://127.0.0.1:3000"
     ncm_direct_cookie: str = ""
+    kg_direct_api_base: str = ""
+    kg_direct_cookie: str = ""
     enabled_sources: tuple[str, ...] = VALID_SOURCES
     discovery_channels: tuple[str, ...] = (
         "daily_recommend",
@@ -268,6 +270,8 @@ class MusicCompanionConfig:
             music_backend=_as_enum(dis, "music_backend", "auto_music_hub", VALID_BACKENDS),
             ncm_direct_api_base=_as_str(dis, "ncm_direct_api_base", "http://127.0.0.1:3000").rstrip("/"),
             ncm_direct_cookie=_as_str(dis, "ncm_direct_cookie", ""),
+            kg_direct_api_base=_as_str(dis, "kg_direct_api_base", "").rstrip("/"),
+            kg_direct_cookie=_as_str(dis, "kg_direct_cookie", ""),
             enabled_sources=sources,
             discovery_channels=channels,
             interests=_as_str_list(dis, "interests", ()),

@@ -77,18 +77,30 @@
         "description": "音乐解析后端",
         "type": "string",
         "default": "auto_music_hub",
-        "options": ["auto_music_hub", "ncm_direct"],
-        "hint": "auto_music_hub 优先运行期桥接「Music Hub 聚合点歌」(astrbot_plugin_music_hub，https://github.com/wbndmqaq/astrbot_plugin_music_hub，负责 QQ/酷狗/网易云三音源登录态、音质阶梯与加密/解灰解析)；未安装或选 ncm_direct 时自动走下方网易云 API 直连兜底。"
+        "options": ["auto_music_hub", "ncm_direct", "kg_direct", "direct_multi"],
+        "hint": "auto_music_hub 优先运行期桥接「Music Hub 聚合点歌」(astrbot_plugin_music_hub，https://github.com/wbndmqaq/astrbot_plugin_music_hub，负责 QQ/酷狗/网易云三音源登录态、音质阶梯与加密/解灰解析)；未安装时按下方已配置地址自动走直连兜底。也可显式选 ncm_direct（仅网易云直连）、kg_direct（仅酷狗 KuGouMusicApi 直连）或 direct_multi（同时直连网易云+酷狗）。"
       },
       "ncm_direct_api_base": {
-        "description": "直连兜底：网易云 API 地址（仅无 music_hub 时使用）",
+        "description": "直连兜底：网易云 API 地址（仅无 music_hub 或直连模式使用）",
         "type": "string",
         "default": "http://127.0.0.1:3000"
       },
       "ncm_direct_cookie": {
-        "description": "直连兜底：网易云 Cookie（仅无 music_hub 时使用，留空表示匿名）",
+        "description": "直连兜底：网易云 Cookie（留空表示匿名）",
         "type": "string",
         "default": ""
+      },
+      "kg_direct_api_base": {
+        "description": "直连兜底（可选）：酷狗 KuGouMusicApi 服务地址",
+        "type": "string",
+        "default": "",
+        "hint": "对接开源项目 KuGouMusicApi（https://github.com/MakcRe/KuGouMusicApi ，MIT License），例如 http://127.0.0.1:4000；留空表示不启用酷狗直连（已装 music_hub 时自动复用其酷狗配置）。"
+      },
+      "kg_direct_cookie": {
+        "description": "直连兜底（可选）：酷狗 Cookie（如 token=...; userid=...）",
+        "type": "string",
+        "default": "",
+        "hint": "搭配 kg_direct_api_base 使用；酷狗搜歌、日推、私人 FM 与高音质取流需登录 Cookie，留空时仅可拉取公开新歌榜。"
       },
       "enabled_sources": {
         "description": "启用的音源列表",

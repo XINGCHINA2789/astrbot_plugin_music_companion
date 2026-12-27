@@ -914,3 +914,140 @@ async def test_qq_https_to_http_fallback_and_three_source_channels_and_kg_url(tm
         await dlv.close()
     finally:
         srv.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_kugou_music_api_direct_optional_adapter() -> None:
+    """回归：可选 KuGouMusicApi 独立直连（/register/dev、日推、搜索、公开新歌兜底与音质 hash 取流）。"""
+    seen_paths: list[str] = []
+    seen_hashes: list[str] = []
+
+    class _KgHandler(BaseHTTPRequestHandler):
+        def log_message(self, _fmt: str, *_args: Any) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            from urllib.parse import parse_qs, urlsplit
+
+            parts = urlsplit(self.path)
+            qs = parse_qs(parts.query)
+            seen_paths.append(parts.path)
+            body: dict[str, Any] = {}
+            if parts.path == "/register/dev":
+                body = {"status": 1, "data": {"dfid": "test_dfid_123"}}
+            elif parts.path == "/everyday/recommend":
+                body = {
+                    "status": 1,
+                    "data": {
+                        "song_list": [
+                            {
+                                "hash": "HASH128_A",
+                                "SQFileHash": "HASHFLAC_A",
+                                "HQFileHash": "HASH320_A",
+                                "songname": "红日",
+                                "singername": "李克勤",
+                                "album_name": "红日",
+                                "timelength": 286000,
+                            }
+                        ]
+                    },
+                }
+            elif parts.path == "/search":
+                body = {
+                    "status": 1,
+                    "data": {
+                        "lists": [
+                            {
+                                "FileHash": "HASH128_B",
+                                "SQFileHash": "HASHFLAC_B",
+                                "SongName": "海阔天空",
+                                "SingerName": "Beyond",
+                                "AlbumName": "乐与怒",
+                                "Duration": 326000,
+                            }
+                        ]
+                    },
+                }
+            elif parts.path == "/top/song":
+                body = {
+                    "status": 1,
+                    "data": [
+                        {
+                            "hash": "HASH128_PUB",
+                            "FileName": "周深 - 公开新歌",
+                            "timelength": 210000,
+                        }
+                    ],
+                }
+            elif parts.path == "/song/url":
+                seen_hashes.append((qs.get("hash") or [""])[0])
+                body = {
+                    "status": 1,
+                    "url": ["https://example.com/kg_lossless.flac"],
+                    "extName": "flac",
+                    "fileSize": 32_000_000,
+                }
+            raw = json.dumps(body).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _KgHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{port}"
+    try:
+        # 1) 已配登录 Cookie 的 kg_direct：日推 + 搜索 + 按 flac 选 SQFileHash 解析直链
+        cfg = MusicCompanionConfig.from_mapping(
+            {
+                "discovery": {
+                    "music_backend": "kg_direct",
+                    "kg_direct_api_base": base,
+                    "kg_direct_cookie": "token=abc; userid=123",
+                    "enabled_sources": ["kg"],
+                }
+            }
+        )
+        sb = MusicSourceBridge(None, cfg)
+        assert sb.active_backend_name() == "kg_direct"
+
+        daily = await sb.discover_candidates(sources=("kg",), channels=("daily_recommend",), limit=5)
+        assert len(daily) == 1
+        assert daily[0].name == "红日"
+        assert daily[0].artist == "李克勤"
+        assert daily[0].canonical_url() == "https://www.kugou.com/song/#hash=HASH128_A"
+
+        searched = await sb.discover_candidates(keyword="Beyond", sources=("kg",), limit=5)
+        assert len(searched) == 1
+        assert searched[0].name == "海阔天空"
+
+        stream = await sb.resolve_stream(daily[0], preferred_quality="lossless")
+        assert stream is not None
+        assert stream.quality == "flac"
+        assert stream.ext == "flac"
+        assert stream.size_bytes == 32_000_000
+        assert seen_hashes == ["HASHFLAC_A"]
+        # /register/dev 应被 dfid 缓存复用，仅调用 1 次
+        assert seen_paths.count("/register/dev") == 1
+
+        # 2) 未配 Cookie 时自动回退公开新歌榜 /top/song
+        cfg_anon = MusicCompanionConfig.from_mapping(
+            {
+                "discovery": {
+                    "music_backend": "kg_direct",
+                    "kg_direct_api_base": base,
+                    "kg_direct_cookie": "",
+                    "enabled_sources": ["kg"],
+                }
+            }
+        )
+        sb_anon = MusicSourceBridge(None, cfg_anon)
+        pub = await sb_anon.discover_candidates(sources=("kg",), channels=("daily_recommend",), limit=5)
+        assert len(pub) == 1
+        assert pub[0].name == "公开新歌"
+        assert pub[0].artist == "周深"
+    finally:
+        srv.shutdown()

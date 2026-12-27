@@ -8,8 +8,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -150,29 +152,76 @@ def _safe_int(val: Any, default: int = 0) -> int:
 def _normalize_song_dict(
     raw: dict[str, Any], *, source: str, channel: str
 ) -> SongCandidate | None:
-    """将 music_hub 或网易云原始歌曲字典归一化为 SongCandidate。"""
+    """将 music_hub、网易云或 KuGouMusicApi 原始歌曲字典归一化为 SongCandidate。"""
     if not isinstance(raw, dict):
         return None
-    sid = str(raw.get("sid") or raw.get("id") or raw.get("mid") or raw.get("hash") or "").strip()
-    name = str(raw.get("name") or raw.get("songname") or "").strip()
+    base_node = raw.get("base") if isinstance(raw.get("base"), dict) else {}
+    ainfo = raw.get("audio_info") if isinstance(raw.get("audio_info"), dict) else {}
+    sid = str(
+        raw.get("sid")
+        or raw.get("id")
+        or raw.get("mid")
+        or raw.get("hash")
+        or raw.get("FileHash")
+        or ainfo.get("hash")
+        or raw.get("hash_128")
+        or ""
+    ).strip()
+    name = str(
+        raw.get("name")
+        or base_node.get("songname")
+        or base_node.get("audio_name")
+        or raw.get("OriSongName")
+        or raw.get("songname")
+        or raw.get("SongName")
+        or raw.get("audio_name")
+        or ""
+    ).strip()
+    fn = str(raw.get("FileName") or raw.get("filename") or "").strip()
+    if not name and " - " in fn:
+        name = fn.partition(" - ")[2].strip()
     if not sid or not name:
         return None
-    artist = str(raw.get("artist") or "").strip()
+    artist = str(
+        raw.get("artist")
+        or raw.get("singername")
+        or raw.get("SingerName")
+        or raw.get("author_name")
+        or base_node.get("author_name")
+        or ""
+    ).strip()
     if not artist:
-        ar = raw.get("ar") or raw.get("artists") or raw.get("singer") or []
+        ar = (
+            raw.get("ar")
+            or raw.get("artists")
+            or raw.get("singer")
+            or raw.get("singers")
+            or base_node.get("singers")
+            or []
+        )
         if isinstance(ar, list):
             artist = " / ".join(
                 str(x.get("name") if isinstance(x, dict) else x).strip()
                 for x in ar
                 if (x.get("name") if isinstance(x, dict) else x)
             )
-    album = str(raw.get("album") or "").strip()
+    if not artist and " - " in fn:
+        artist = fn.partition(" - ")[0].strip()
+    if not artist and " - " in name:
+        left, _, right = name.partition(" - ")
+        if left.strip() and right.strip():
+            artist, name = left.strip(), right.strip()
+    album = str(raw.get("album") or raw.get("album_name") or raw.get("AlbumName") or "").strip()
     if not album and isinstance(raw.get("al"), dict):
         album = str(raw["al"].get("name") or "").strip()
     elif not album and isinstance(raw.get("album"), dict):
         album = str(raw["album"].get("name") or "").strip()
+    elif not album and isinstance(raw.get("album_info"), dict):
+        album = str(raw["album_info"].get("album_name") or raw["album_info"].get("name") or "").strip()
     sid2 = str(raw.get("sid2") or raw.get("songid") or "").strip()
     dur = _parse_duration_ms(raw)
+    if dur == 0 and isinstance(ainfo.get("timelength"), (int, float)):
+        dur = max(0, int(ainfo["timelength"]))
     return SongCandidate(
         source=source,
         sid=sid,
@@ -184,6 +233,49 @@ def _normalize_song_dict(
         discovery_channel=channel,
         raw=dict(raw),
     )
+
+
+def _kg_hash_for_quality(song: SongCandidate, quality: str) -> str:
+    """按酷狗音质档位挑选对应的音频 hash（兼容 KuGouMusicApi 原始字段与 music_hub 字段）。"""
+    raw = song.raw if isinstance(song.raw, dict) else {}
+    ainfo = raw.get("audio_info") if isinstance(raw.get("audio_info"), dict) else {}
+    q = (quality or "auto").lower()
+    if q in ("flac", "lossless", "jymaster", "hires"):
+        candidates = (
+            raw.get("SQFileHash"),
+            raw.get("hash_flac"),
+            ainfo.get("hash_flac"),
+            raw.get("HQFileHash"),
+            raw.get("hash_320"),
+            ainfo.get("hash_320"),
+            raw.get("FileHash"),
+            raw.get("hash_128"),
+            raw.get("hash"),
+            song.sid,
+        )
+    elif q == "320":
+        candidates = (
+            raw.get("HQFileHash"),
+            raw.get("hash_320"),
+            ainfo.get("hash_320"),
+            raw.get("FileHash"),
+            raw.get("hash_128"),
+            raw.get("hash"),
+            song.sid,
+        )
+    else:
+        candidates = (
+            raw.get("FileHash"),
+            raw.get("hash_128"),
+            ainfo.get("hash"),
+            raw.get("hash"),
+            song.sid,
+        )
+    for item in candidates:
+        val = str(item or "").strip()
+        if val:
+            return val
+    return song.sid
 
 
 class MusicSourceBridge:
@@ -201,12 +293,14 @@ class MusicSourceBridge:
         self.config = config
         self._injected_hub_service = music_hub_service
         self._rng = rng or random.Random()
+        self._kg_direct_dfid: str = ""
+        self._kg_dfid_lock = asyncio.Lock()
 
     def discover_music_hub_service(self) -> Any | None:
         """零硬依赖反射查找运行中的 music_hub service 实例。"""
         if self._injected_hub_service is not None:
             return self._injected_hub_service
-        if self.config.music_backend == "ncm_direct":
+        if self.config.music_backend in ("ncm_direct", "kg_direct", "direct_multi"):
             return None
         ctx = self._context
         if ctx is None:
@@ -238,7 +332,19 @@ class MusicSourceBridge:
         return None
 
     def active_backend_name(self) -> str:
-        return "music_hub" if self.discover_music_hub_service() is not None else "ncm_direct"
+        if self.discover_music_hub_service() is not None:
+            return "music_hub"
+        if self.config.music_backend == "kg_direct":
+            return "kg_direct"
+        if self.config.music_backend == "ncm_direct":
+            return "ncm_direct"
+        has_ncm = bool(self.config.ncm_direct_api_base)
+        has_kg = bool(self.config.kg_direct_api_base)
+        if has_ncm and has_kg:
+            return "direct_multi"
+        if has_kg:
+            return "kg_direct"
+        return "ncm_direct"
 
     async def discover_candidates(
         self,
@@ -259,9 +365,28 @@ class MusicSourceBridge:
                 hub, keyword=keyword, sources=eff_sources, channels=eff_channels, limit=limit
             )
         else:
-            results = await self._discover_via_ncm_direct(
-                keyword=keyword, channels=eff_channels, limit=limit
+            use_ncm = (
+                self.config.music_backend in ("auto_music_hub", "ncm_direct", "direct_multi")
+                and "ncm" in eff_sources
+                and bool(self.config.ncm_direct_api_base)
             )
+            use_kg = (
+                self.config.music_backend in ("auto_music_hub", "kg_direct", "direct_multi")
+                and "kg" in eff_sources
+                and bool(self.config.kg_direct_api_base)
+            )
+            if use_ncm:
+                results.extend(
+                    await self._discover_via_ncm_direct(
+                        keyword=keyword, channels=eff_channels, limit=limit
+                    )
+                )
+            if use_kg:
+                results.extend(
+                    await self._discover_via_kg_direct(
+                        keyword=keyword, channels=eff_channels, limit=limit
+                    )
+                )
 
         # 按 song_key 去重保序
         deduped: list[SongCandidate] = []
@@ -511,6 +636,154 @@ class MusicSourceBridge:
                     logger.debug("%s 网易云直连兴趣搜索失败：%s", TAG, exc)
         return out
 
+    async def _ensure_kg_direct_dfid(self, client: httpx.AsyncClient, base: str) -> str:
+        """为直连 KuGouMusicApi 注册并缓存设备 dfid（避免每次请求重复注册触发限频）。"""
+        if self._kg_direct_dfid:
+            return self._kg_direct_dfid
+        if "dfid=" in (self.config.kg_direct_cookie or ""):
+            return ""
+        async with self._kg_dfid_lock:
+            if self._kg_direct_dfid:
+                return self._kg_direct_dfid
+            try:
+                resp = await client.get(f"{base}/register/dev")
+                body = resp.json() if resp.status_code < 500 else {}
+                data = body.get("data") if isinstance(body, dict) else {}
+                dfid = str((data or {}).get("dfid") or "").strip() if isinstance(data, dict) else ""
+                if dfid:
+                    self._kg_direct_dfid = dfid
+            except Exception as exc:
+                logger.debug("%s KuGouMusicApi 直连设备注册跳过：%s", TAG, exc)
+            return self._kg_direct_dfid
+
+    def _build_kg_direct_headers(self, dfid: str = "") -> dict[str, str]:
+        headers = {"User-Agent": "Mozilla/5.0", "Referer": SOURCE_REFERERS["kg"]}
+        cookie_parts: list[str] = []
+        if dfid and "dfid=" not in (self.config.kg_direct_cookie or ""):
+            cookie_parts.append(f"dfid={dfid}")
+        if self.config.kg_direct_cookie:
+            cookie_parts.append(self.config.kg_direct_cookie.strip().strip(";"))
+        if cookie_parts:
+            headers["Cookie"] = "; ".join(cookie_parts)
+        return headers
+
+    async def _discover_via_kg_direct(
+        self,
+        *,
+        keyword: str,
+        channels: Sequence[str],
+        limit: int,
+    ) -> list[SongCandidate]:
+        """无 music_hub 时的酷狗 KuGouMusicApi（MakcRe/KuGouMusicApi）可选直连适配器。"""
+        base = self.config.kg_direct_api_base
+        if not base:
+            return []
+        has_cookie = bool(self.config.kg_direct_cookie.strip())
+        out: list[SongCandidate] = []
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            dfid = await self._ensure_kg_direct_dfid(client, base)
+            headers = self._build_kg_direct_headers(dfid)
+
+            if keyword.strip():
+                if not has_cookie:
+                    logger.debug("%s KuGouMusicApi 直连搜歌需要登录 Cookie，已跳过", TAG)
+                    return out
+                try:
+                    resp = await client.get(
+                        f"{base}/search",
+                        params={
+                            "keywords": keyword.strip(),
+                            "type": "song",
+                            "pagesize": min(12, limit),
+                            "page": 1,
+                        },
+                        headers=headers,
+                    )
+                    body = resp.json()
+                    rows = ((body.get("data") or {}).get("lists") or []) if isinstance(body, dict) else []
+                    for raw in rows:
+                        cand = _normalize_song_dict(raw, source="kg", channel="keyword_search")
+                        if cand:
+                            out.append(cand)
+                except Exception as exc:
+                    logger.warning("%s KuGouMusicApi 直连搜索失败：%s", TAG, exc)
+                return out
+
+            if has_cookie and "daily_recommend" in channels:
+                try:
+                    resp = await client.get(
+                        f"{base}/everyday/recommend",
+                        params={"timestamp": int(time.time() * 1000)},
+                        headers=headers,
+                    )
+                    body = resp.json()
+                    data = body.get("data") if isinstance(body, dict) else {}
+                    rows = (data.get("song_list") or data.get("songs") or []) if isinstance(data, dict) else []
+                    for raw in rows:
+                        cand = _normalize_song_dict(raw, source="kg", channel="daily_recommend")
+                        if cand:
+                            out.append(cand)
+                except Exception as exc:
+                    logger.warning("%s KuGouMusicApi 直连日推失败：%s", TAG, exc)
+
+            if has_cookie and "personal_fm" in channels:
+                try:
+                    resp = await client.get(
+                        f"{base}/personal/fm",
+                        params={"timestamp": int(time.time() * 1000)},
+                        headers=headers,
+                    )
+                    body = resp.json()
+                    data = body.get("data") if isinstance(body, dict) else {}
+                    rows = (data.get("song_list") or []) if isinstance(data, dict) else []
+                    for raw in rows:
+                        cand = _normalize_song_dict(raw, source="kg", channel="personal_fm")
+                        if cand:
+                            out.append(cand)
+                except Exception as exc:
+                    logger.warning("%s KuGouMusicApi 直连私人 FM 失败：%s", TAG, exc)
+
+            if not out and ("toplist" in channels or "daily_recommend" in channels):
+                # 公开新歌榜兜底（无需登录 Cookie 亦可发现曲目）
+                try:
+                    resp = await client.get(
+                        f"{base}/top/song",
+                        params={"type": 21608},
+                        headers=headers,
+                    )
+                    body = resp.json()
+                    data = body.get("data") if isinstance(body, dict) else None
+                    rows = (
+                        data
+                        if isinstance(data, list)
+                        else ((data or {}).get("list") or [] if isinstance(data, dict) else [])
+                    )
+                    for raw in rows[: min(15, limit)]:
+                        cand = _normalize_song_dict(raw, source="kg", channel="toplist")
+                        if cand:
+                            out.append(cand)
+                except Exception as exc:
+                    logger.warning("%s KuGouMusicApi 直连公开新歌榜失败：%s", TAG, exc)
+
+            if not out and has_cookie and "interest_search" in channels and self.config.interests:
+                kw = self._rng.choice(list(self.config.interests))
+                try:
+                    resp = await client.get(
+                        f"{base}/search",
+                        params={"keywords": kw, "type": "song", "pagesize": 8, "page": 1},
+                        headers=headers,
+                    )
+                    body = resp.json()
+                    rows = ((body.get("data") or {}).get("lists") or []) if isinstance(body, dict) else []
+                    for raw in rows:
+                        cand = _normalize_song_dict(raw, source="kg", channel=f"interest:{kw}")
+                        if cand:
+                            out.append(cand)
+                except Exception as exc:
+                    logger.warning("%s KuGouMusicApi 直连兴趣搜索失败：%s", TAG, exc)
+        return out
+
     def mark_https_failure(self, song: SongCandidate, url: str) -> None:
         """通知 music_hub 记录 QQ 音乐 HTTPS 失败标记，便于后续取流自动回退 HTTP。"""
         hub = self.discover_music_hub_service()
@@ -534,6 +807,8 @@ class MusicSourceBridge:
             return await self._resolve_via_music_hub(hub, song, preferred_quality=eff_pref)
         if song.source == "ncm":
             return await self._resolve_via_ncm_direct(song, preferred_quality=eff_pref)
+        if song.source == "kg":
+            return await self._resolve_via_kg_direct(song, preferred_quality=eff_pref)
         return None
 
     async def _resolve_via_music_hub(
@@ -614,3 +889,67 @@ class MusicSourceBridge:
         except Exception as exc:
             logger.warning("%s 网易云直连解析流失败：%s", TAG, exc)
             return None
+
+    async def _resolve_via_kg_direct(
+        self, song: SongCandidate, *, preferred_quality: str
+    ) -> ResolvedStream | None:
+        """通过自建 KuGouMusicApi 直连解析酷狗播放直链。"""
+        base = self.config.kg_direct_api_base
+        if not base:
+            return None
+        mapped_q = map_quality_for_source("kg", preferred_quality)
+        qualities = (
+            ("flac", "320", "128")
+            if mapped_q == "auto"
+            else (mapped_q, *next_lower_qualities("kg", mapped_q))
+        )
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                dfid = await self._ensure_kg_direct_dfid(client, base)
+                headers = self._build_kg_direct_headers(dfid)
+                for q in qualities:
+                    h = _kg_hash_for_quality(song, q)
+                    if not h:
+                        continue
+                    resp = await client.get(
+                        f"{base}/song/url",
+                        params={
+                            "hash": h,
+                            "quality": q,
+                            "free_part": 0,
+                            "timestamp": int(time.time() * 1000),
+                        },
+                        headers=headers,
+                    )
+                    body = resp.json() if resp.status_code < 500 else {}
+                    if not isinstance(body, dict):
+                        continue
+                    url = ""
+                    for key in ("url", "backupUrl"):
+                        val = body.get(key)
+                        if isinstance(val, list):
+                            url = next((str(u).strip() for u in val if u), "")
+                        elif val:
+                            url = str(val).strip()
+                        if url:
+                            break
+                    status = body.get("status")
+                    if url and status in (None, 1, "1"):
+                        ext = str(body.get("extName") or "").lstrip(".").lower() or (
+                            "flac" if q == "flac" else "mp3"
+                        )
+                        size_b = max(0, _safe_int(body.get("fileSize") or body.get("size"), 0))
+                        trial = ("p_0_" in url.lower()) and ("full" not in url.lower())
+                        return ResolvedStream(
+                            url=url,
+                            source="kg",
+                            quality=q,
+                            quality_label={"flac": "无损 FLAC", "320": "高品 320K", "128": "标准 128K"}.get(q, q),
+                            size_bytes=size_b,
+                            ext=ext,
+                            trial=trial,
+                            referer=SOURCE_REFERERS["kg"],
+                        )
+        except Exception as exc:
+            logger.warning("%s KuGouMusicApi 直连解析流失败：%s", TAG, exc)
+        return None

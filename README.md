@@ -165,9 +165,11 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `music_backend` | `"auto_music_hub"` | `auto_music_hub`：优先运行期桥接 [Music Hub](https://github.com/wbndmqaq/astrbot_plugin_music_hub) 复用三音源与加密解析；未安装或选 `ncm_direct` 时走下方网易云直连兜底 |
-| `ncm_direct_api_base` | `"http://127.0.0.1:3000"` | 无 Music Hub 时的网易云直连兜底 API 地址 |
-| `ncm_direct_cookie` | `""` | 无 Music Hub 时的网易云直连兜底 Cookie |
+| `music_backend` | `"auto_music_hub"` | `auto_music_hub`（优先桥接 [Music Hub](https://github.com/wbndmqaq/astrbot_plugin_music_hub)，未安装按已配置地址自动直连）/ `ncm_direct`（仅网易云直连）/ `kg_direct`（仅酷狗 [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) 直连）/ `direct_multi`（同时直连网易云+酷狗） |
+| `ncm_direct_api_base` | `"http://127.0.0.1:3000"` | 无 Music Hub 或直连模式时的网易云直连兜底 API 地址 |
+| `ncm_direct_cookie` | `""` | 无 Music Hub 或直连模式时的网易云直连兜底 Cookie |
+| `kg_direct_api_base` | `""` | 可选：无 Music Hub 或直连模式时的酷狗 [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) 服务地址（如 `http://127.0.0.1:4000`，留空不启用） |
+| `kg_direct_cookie` | `""` | 可选：酷狗直连登录 Cookie（搜歌/日推/私人 FM/高音质取流需填写，留空仅拉公开新歌榜） |
 | `enabled_sources` | `["ncm", "qq", "kg"]` | 启用音源多选（需对应音源在 Music Hub 中可用） |
 | `discovery_channels` | `["daily_recommend", "personal_fm", "recommend_playlist", "followed_artists", "interest_search"]` | 发现频道多选（日推 / 私人FM / 推荐歌单 / 关注歌手新歌 / 榜单 / 兴趣搜索） |
 | `interests` | `[]` | 音乐兴趣关键词列表 |
@@ -263,6 +265,8 @@ pytest -p no:cacheprovider -v tests/
 
 ## 🧾 更新日志
 
+- **`v0.1.8`**（2026-12-27）：
+  - 新增可选的酷狗 [**KuGouMusicApi**](https://github.com/MakcRe/KuGouMusicApi)（MIT License）独立直连适配器：`discovery.music_backend` 扩展支持 `kg_direct` 与 `direct_multi`，新增 `kg_direct_api_base` / `kg_direct_cookie` 可选项，自动处理 `/register/dev` 设备注册缓存、搜歌、日推、私人 FM、公开新歌榜兜底与按音质 hash 阶梯取流。
 - **`v0.1.7`**（2026-12-27）：
   - 新增 QQ 音乐下载 `https → http` 自动兜底重试并回写 `music_hub.mark_https_failure`，彻底解决 QQ CDN 节点 HTTPS 证书/404 导致下载失败的问题；
   - 补齐 QQ 音乐（日推 + 推荐歌单 `songlist_songs`）与酷狗音乐（日推 + 私人 FM + 关注歌手新歌）日常自主发现通道，未登录音源自动静默跳过零刷屏；
@@ -294,6 +298,7 @@ pytest -p no:cacheprovider -v tests/
 - 致谢以下开源项目提供的扩展契约、三音源能力与架构灵感：
   - [AstrBot](https://github.com/AstrBotDevs/AstrBot) — 核心 AI Agent 聊天框架
   - [Music Hub 聚合点歌 (`astrbot_plugin_music_hub`)](https://github.com/wbndmqaq/astrbot_plugin_music_hub)（MIT License）— 运行期零侵入桥接其三音源与音质解析能力（不捆绑其源码及外部音乐 API 服务）
+  - [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)（MIT License）— 可选酷狗独立直连适配器对接的开源 HTTP API 服务
   - [我会永远陪着你 (`astrbot_plugin_private_companion`)](https://github.com/menglimi/astrbot_plugin_private_companion) — 私人陪伴与主动联系扩展契约
   - [我会牢牢记住你 (`astrbot_plugin_memory_companion`)](https://github.com/menglimi/astrbot_plugin_memory_companion) — 长期记忆外部写入契约
   - [我会陪你刷视频 (`astrbot_plugin_video_watch`)](https://github.com/mofei-114/astrbot_plugin_video_watch) — 陪伴级自主浏览、角色门禁与零孤儿投递架构灵感
