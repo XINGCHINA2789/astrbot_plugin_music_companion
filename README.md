@@ -259,6 +259,19 @@ pytest -p no:cacheprovider -v tests/
 
 ---
 
+## 🧾 更新日志
+
+- **`v0.1.3`**（2026-12-27）：
+  - 修复桥接 `music_hub` 时因歌曲字典 `duration` 为 `"MM:SS"` 字符串（毫秒字段为 `dtMs`）导致候选归一化抛出 `ValueError` 并静默返回 `no_candidates` 的缺陷；
+  - 修复推荐歌单通道优先调用 `music_hub` 网易云客户端 `playlist_songs` 获取曲目列表；
+  - 修复从 `song_url_best` 响应 `raw.size` 提取预估文件体积，确保大文件限额预判与自动降档准确生效；
+  - 将音源发现异常日志提升至 `WARNING` 级别便于排查，并补充 `music_hub` 真实契约回归测试。
+- **`v0.1.2`**（2026-12-27）：将下载器 SSRF 校验 DNS 解析改为原生异步 `loop.getaddrinfo`，并将下载链磁盘 IO 下沉至 `asyncio.to_thread`，消除事件循环阻塞。
+- **`v0.1.1`**（2026-12-27）：完善文档与配置 Schema 对桥接生态插件的说明与 GitHub 链接。
+- **`v0.1.0`**（2026-12-27）：首个开源版本，实现多音源发现、100MB 级多线程无加密下载、大文件弹性投递、普通用户通用降级与 PC/MC/ACP 可选联动。
+
+---
+
 ## 📄 开源协议与致谢
 
 - 本项目采用 **[MIT License](./LICENSE)** 开源。

@@ -519,3 +519,113 @@ async def test_owner_llm_tool_permission_and_dry_run(tmp_path: Path) -> None:
         assert denied["reason"] == "owner_only_tool"
     finally:
         await plugin.terminate()
+
+
+@pytest.mark.asyncio
+async def test_music_hub_real_contract_duration_playlist_and_raw_size() -> None:
+    """回归：兼容 music_hub 真实返回结构（duration='MM:SS'+dtMs、playlist_songs、raw.size）。"""
+
+    class _RealLikeNcmClient:
+        async def daily_recommend(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "index": 1,
+                    "source": "ncm",
+                    "sid": "32705301",
+                    "sid2": "",
+                    "name": "夏日寒风",
+                    "artist": "谭咏麟",
+                    "album": "雷霆精选",
+                    "duration": "04:10",
+                    "dtMs": 250000,
+                },
+                {
+                    "index": 2,
+                    "source": "ncm",
+                    "sid": "32705302",
+                    "name": "仅字符串时长",
+                    "artist": "测试歌手",
+                    "duration": "03:45",
+                },
+                {
+                    "index": 3,
+                    "source": "ncm",
+                    "sid": "32705303",
+                    "name": "异常时长容错",
+                    "artist": "测试歌手",
+                    "duration": "N/A",
+                },
+            ]
+
+        async def recommend_playlists(self) -> list[dict[str, Any]]:
+            return [{"id": "pl-1", "name": "精选歌单"}]
+
+        async def playlist_songs(self, pid: str, limit: int = 30) -> list[dict[str, Any]]:
+            assert pid == "pl-1"
+            return [
+                {
+                    "source": "ncm",
+                    "sid": "88001",
+                    "name": "Horizon Dreamer",
+                    "artist": "测试",
+                    "duration": "04:01",
+                    "dtMs": 241000,
+                }
+            ]
+
+        async def playlist_detail(self, _pid: str) -> dict[str, Any]:
+            # 模拟真实 music_hub 的 playlist_detail 不含曲目列表
+            return {"id": "pl-1", "name": "精选歌单", "desc": "仅简介"}
+
+        async def song_url_best(self, _song: dict[str, Any], preferred: str = "auto") -> dict[str, Any]:
+            return {
+                "url": "https://example.com/master.flac",
+                "quality": "jymaster",
+                "qualityLabel": "超清母带",
+                "ext": "flac",
+                "raw": {"size": 170261522},
+            }
+
+    class _RealLikeHub:
+        config = types.SimpleNamespace(src_enabled=lambda s: s == "ncm")
+
+        def client_of(self, _src: str) -> Any:
+            return _RealLikeNcmClient()
+
+        async def search_songs(self, keyword: str, source: str, limit: int = 10) -> tuple[list[dict[str, Any]], str]:
+            assert keyword == "轻快"
+            return (
+                [
+                    {
+                        "source": "ncm",
+                        "sid": "99001",
+                        "name": "Treasure Pleasure",
+                        "artist": "GRANRODEO",
+                        "duration": "04:49",
+                        "dtMs": 289000,
+                    }
+                ],
+                source,
+            )
+
+    cfg = MusicCompanionConfig.from_mapping({})
+    sb = MusicSourceBridge(None, cfg, music_hub_service=_RealLikeHub())
+
+    cands = await sb.discover_candidates(
+        sources=("ncm",), channels=("daily_recommend", "recommend_playlist"), limit=20
+    )
+    by_sid = {c.sid: c for c in cands}
+    assert set(by_sid.keys()) == {"32705301", "32705302", "32705303", "88001"}
+    assert by_sid["32705301"].duration_ms == 250000
+    assert by_sid["32705302"].duration_ms == 225000
+    assert by_sid["32705303"].duration_ms == 0
+    assert by_sid["88001"].discovery_channel == "recommend_playlist"
+
+    kw_cands = await sb.discover_candidates(keyword="轻快", sources=("ncm",), limit=10)
+    assert len(kw_cands) == 1
+    assert kw_cands[0].name == "Treasure Pleasure"
+
+    stream = await sb.resolve_stream(by_sid["32705301"], preferred_quality="jymaster")
+    assert stream is not None
+    assert stream.size_bytes == 170261522
+    assert stream.quality_label == "超清母带"

@@ -102,6 +102,51 @@ def next_lower_qualities(source: str, current_quality: str) -> list[str]:
     return [q for q in chain if q in ("lossless", "flac", "320", "128")]
 
 
+def _parse_duration_ms(raw: dict[str, Any]) -> int:
+    """安全解析歌曲时长（毫秒），兼容 music_hub 的 dtMs 与 MM:SS 字符串 duration。"""
+    for key in ("dtMs", "dt", "duration_ms", "timelength", "time_length", "duration"):
+        val = raw.get(key)
+        if val is None or isinstance(val, bool):
+            continue
+        if isinstance(val, (int, float)):
+            return max(0, int(val))
+        text = str(val).strip()
+        if not text:
+            continue
+        if text.isdigit():
+            return max(0, int(text))
+        if ":" in text:
+            parts = text.split(":")
+            if 2 <= len(parts) <= 3 and all(p.strip().isdigit() for p in parts):
+                nums = [int(p.strip()) for p in parts]
+                secs = (
+                    nums[0] * 3600 + nums[1] * 60 + nums[2]
+                    if len(nums) == 3
+                    else nums[0] * 60 + nums[1]
+                )
+                return max(0, secs * 1000)
+        try:
+            return max(0, int(float(text)))
+        except (TypeError, ValueError):
+            continue
+    interval = raw.get("interval")
+    if isinstance(interval, (int, float)) and not isinstance(interval, bool):
+        return max(0, int(interval * 1000))
+    return 0
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    """将可能为字符串/空值/浮点数的整数指标安全转为 int。"""
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        return int(val)
+    try:
+        return int(float(str(val).strip()))
+    except (TypeError, ValueError):
+        return default
+
+
 def _normalize_song_dict(
     raw: dict[str, Any], *, source: str, channel: str
 ) -> SongCandidate | None:
@@ -127,7 +172,7 @@ def _normalize_song_dict(
     elif not album and isinstance(raw.get("album"), dict):
         album = str(raw["album"].get("name") or "").strip()
     sid2 = str(raw.get("sid2") or raw.get("songid") or "").strip()
-    dur = int(raw.get("dt") or raw.get("duration") or raw.get("duration_ms") or 0)
+    dur = _parse_duration_ms(raw)
     return SongCandidate(
         source=source,
         sid=sid,
@@ -264,7 +309,7 @@ class MusicSourceBridge:
                         if cand:
                             out.append(cand)
                 except Exception as exc:
-                    logger.debug("%s music_hub 搜索 %s 失败（忽略）：%s", TAG, src, exc)
+                    logger.warning("%s music_hub 搜索 %s 失败（已跳过）：%s", TAG, src, exc)
             return out
 
         # 常规多通道自主发现
@@ -277,7 +322,7 @@ class MusicSourceBridge:
                     if cand:
                         out.append(cand)
             except Exception as exc:
-                logger.debug("%s 拉取网易云日推失败（忽略）：%s", TAG, exc)
+                logger.warning("%s 拉取网易云日推失败（已跳过）：%s", TAG, exc)
 
         if "personal_fm" in channels and _src_ok("ncm"):
             try:
@@ -290,13 +335,17 @@ class MusicSourceBridge:
                         if cand:
                             out.append(cand)
             except Exception as exc:
-                logger.debug("%s 拉取网易云私人 FM 失败（忽略）：%s", TAG, exc)
+                logger.warning("%s 拉取网易云私人 FM 失败（已跳过）：%s", TAG, exc)
 
         if "recommend_playlist" in channels and _src_ok("ncm"):
             try:
                 ncm = hub.client_of("ncm")
                 rec_fn = getattr(ncm, "recommend_playlists", None)
-                pl_fn = getattr(ncm, "playlist_tracks", None) or getattr(ncm, "playlist_detail", None)
+                pl_fn = (
+                    getattr(ncm, "playlist_songs", None)
+                    or getattr(ncm, "playlist_tracks", None)
+                    or getattr(ncm, "playlist_detail", None)
+                )
                 if callable(rec_fn) and callable(pl_fn):
                     pls = await rec_fn()
                     if pls:
@@ -316,7 +365,7 @@ class MusicSourceBridge:
                                 if cand:
                                     out.append(cand)
             except Exception as exc:
-                logger.debug("%s 拉取推荐歌单失败（忽略）：%s", TAG, exc)
+                logger.warning("%s 拉取推荐歌单失败（已跳过）：%s", TAG, exc)
 
         if "followed_artists" in channels and _src_ok("kg"):
             try:
@@ -329,7 +378,7 @@ class MusicSourceBridge:
                         if cand:
                             out.append(cand)
             except Exception as exc:
-                logger.debug("%s 拉取酷狗关注歌手新歌失败（忽略）：%s", TAG, exc)
+                logger.warning("%s 拉取酷狗关注歌手新歌失败（已跳过）：%s", TAG, exc)
 
         if "interest_search" in channels and self.config.interests:
             kw = self._rng.choice(list(self.config.interests))
@@ -345,7 +394,7 @@ class MusicSourceBridge:
                         if cand:
                             out.append(cand)
                 except Exception as exc:
-                    logger.debug("%s 兴趣探索搜索失败（忽略）：%s", TAG, exc)
+                    logger.warning("%s 兴趣探索搜索失败（已跳过）：%s", TAG, exc)
 
         return out
 
@@ -453,12 +502,14 @@ class MusicSourceBridge:
 
         if not isinstance(play, dict) or not play.get("url"):
             return None
+        raw_payload = play.get("raw") if isinstance(play.get("raw"), dict) else {}
+        size_val = play.get("size") or raw_payload.get("size") or 0
         return ResolvedStream(
             url=str(play["url"]).strip(),
             source=song.source,
             quality=str(play.get("quality") or mapped_q),
             quality_label=str(play.get("qualityLabel") or play.get("label") or play.get("quality") or ""),
-            size_bytes=int(play.get("size") or 0),
+            size_bytes=max(0, _safe_int(size_val, 0)),
             ext=str(play.get("ext") or play.get("type") or "").lstrip(".").lower(),
             trial=bool(play.get("trial")),
             unblocked=bool(play.get("unblocked")),
