@@ -299,12 +299,25 @@
         "description": "写入长期记忆（桥接「我会牢牢记住你」memory_companion）",
         "type": "bool",
         "default": true,
-        "hint": "将听过/推过的歌曲幂等写入「我会牢牢记住你」(astrbot_plugin_memory_companion，https://github.com/menglimi/astrbot_plugin_memory_companion)，供角色后续聊天自然回忆（有 PC 走 W2 推送，无 PC 时直写 MC）；未安装时自动跳过。"
+        "hint": "采用客观第三人称防污染边界（仅记录曲目元数据，不写入主观评语），仅高分精选歌曲幂等写入「我会牢牢记住你」(astrbot_plugin_memory_companion，https://github.com/menglimi/astrbot_plugin_memory_companion)；未安装时自动跳过。"
+      },
+      "memory_min_score": {
+        "description": "写入长期记忆的最低评分门槛（1~10）",
+        "type": "float",
+        "default": 8.5,
+        "hint": "防止普通随手刷歌污染长期记忆：仅评分达到此门槛的精选歌曲才会晋升写入长期记忆（低于门槛仍保留本地去重与 PC 短期活动轨迹）。"
+      },
+      "skip_memory_in_foreground": {
+        "description": "前台聊天刷歌时跳过重复写入长期记忆（推荐开启）",
+        "type": "bool",
+        "default": true,
+        "hint": "主人在聊天中主动要求刷歌时，对话本身已进入正常聊天历史与记忆摘要，开启后仅在后台自主听歌高分命中时才单独写入长期记忆，避免重复记账与记忆污染。"
       },
       "daily_memory_write_cap": {
-        "description": "每日记忆与活动写入上限（-1 为不限，0 关闭）",
+        "description": "每日长期记忆写入上限（-1 为不限，0 关闭）",
         "type": "int",
-        "default": 3
+        "default": 2,
+        "hint": "对标 video_watch 防污染限额，默认每日最多写入 2 条高分听歌记忆。"
       },
       "companion_delivery_wait_s": {
         "description": "等待「我会永远陪着你」主动文案送达的超时（秒）",

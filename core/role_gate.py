@@ -37,15 +37,6 @@ class MusicRoleDecision:
     suggested_recheck_minutes: int = 60
     source: str = "rule"
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "allow_listen": self.allow_listen,
-            "allow_share": self.allow_share,
-            "reason": self.reason,
-            "suggested_recheck_minutes": self.suggested_recheck_minutes,
-            "source": self.source,
-        }
-
 
 def is_within_quiet_hours(spec: str, now_dt: datetime.datetime) -> bool:
     """判断当前本地时间是否落在静默区间内（支持跨午夜，如 23:30-07:30）。"""

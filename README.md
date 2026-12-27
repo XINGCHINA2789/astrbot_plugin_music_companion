@@ -218,8 +218,10 @@ https://github.com/miyasakiasuna/astrbot_plugin_music_companion
 | `companion_mode` | `"auto"` | `auto`（自动探测并桥接 [PC](https://github.com/menglimi/astrbot_plugin_private_companion) / [MC](https://github.com/menglimi/astrbot_plugin_memory_companion)，未安装自动降级）/ `force_standalone` / `pc_only` |
 | `role_gate_mode` | `"auto"` | `auto`（有 [PC](https://github.com/menglimi/astrbot_plugin_private_companion) 查角色睡眠/忙碌/冷却，无 PC 自动退回本地安静时段）/ `off` |
 | `record_pc_activity` | `true` | 将听歌/推歌经历写入 [PC](https://github.com/menglimi/astrbot_plugin_private_companion) 角色活动轨迹（W3 `RoleActivity`），未安装自动跳过 |
-| `record_memory` | `true` | 将听歌/推歌经历幂等写入 [MC](https://github.com/menglimi/astrbot_plugin_memory_companion) 长期记忆（有 PC 走 W2 推送，无 PC 时直写 MC），未安装自动跳过 |
-| `daily_memory_write_cap` | `3` | 每日记忆与活动写入上限（`-1` 不限，`0` 关闭） |
+| `record_memory` | `true` | 将高分精选听歌记录按客观第三人称边界（防污染）幂等写入 [MC](https://github.com/menglimi/astrbot_plugin_memory_companion) 长期记忆，未安装自动跳过 |
+| `memory_min_score` | `8.5` | 晋升写入长期记忆的最低评分门槛（1~10），低于门槛仅做本地去重与 PC 短期活动，防止普通刷歌污染记忆 |
+| `skip_memory_in_foreground` | `true` | 前台聊天刷歌时跳过重复写入长期记忆（主对话已正常进入聊天摘要，仅后台自主听歌高分命中才写入） |
+| `daily_memory_write_cap` | `2` | 每日长期记忆写入上限（`-1` 不限，`0` 关闭；对标 video_watch 防污染限额） |
 | `companion_delivery_wait_s` | `35.0` | 等待 [PC](https://github.com/menglimi/astrbot_plugin_private_companion) 主动文案送达的超时（秒，配合零孤儿发送顺序） |
 | `owner_only_browse_tool` | `true` | 限制 `music_hub_proactive_browse` 仅主人/管理员可调 |
 | `owner_user_ids` | `[]` | 手动指定主人用户 ID 列表（留空自动读取 PC 绑定目标或 AstrBot 管理员） |
@@ -261,6 +263,10 @@ pytest -p no:cacheprovider -v tests/
 
 ## 🧾 更新日志
 
+- **`v0.1.6`**（2026-12-27）：
+  - 全面升级长期记忆防污染护栏（对标 `video_watch`）：强制 `[第三方听歌记录，非角色亲身经历]` 纯客观曲目元数据前缀（绝不写入主观评语）、新增 `memory_min_score`（默认 `8.5`）高分晋升门槛、新增 `skip_memory_in_foreground`（默认 `true`，前台聊天刷歌不重复写长期记忆）、每日上限收紧至 `2` 条并压低写入权重（`0.38 / 0.44`）；
+  - 对齐 `private_companion` 7.x W3 `RoleActivity` 活动记录幂等与通知流程；
+  - 清理未登录酷狗通道日志微噪及多处未使用导入与冗余方法。
 - **`v0.1.5`**（2026-12-27）：
   - 修正 `private_companion` 7.x `GovernanceState` 优先从 `companion_v2.sources.models` 导入（兼容旧版 `governance.models` 回退），真机全模型构造校验通过。
 - **`v0.1.4`**（2026-12-27）：

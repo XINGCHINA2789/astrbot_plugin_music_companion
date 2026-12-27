@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from . import VALID_SOURCES
@@ -217,7 +217,9 @@ class MusicCompanionConfig:
     role_gate_mode: str = "auto"
     record_pc_activity: bool = True
     record_memory: bool = True
-    daily_memory_write_cap: int = 3
+    memory_min_score: float = 8.5
+    skip_memory_in_foreground: bool = True
+    daily_memory_write_cap: int = 2
     companion_delivery_wait_s: float = 35.0
     owner_only_browse_tool: bool = True
     owner_user_ids: tuple[str, ...] = ()
@@ -308,8 +310,10 @@ class MusicCompanionConfig:
             role_gate_mode=_as_enum(cmp, "role_gate_mode", "auto", VALID_ROLE_GATE_MODES),
             record_pc_activity=_as_bool(cmp, "record_pc_activity", True),
             record_memory=_as_bool(cmp, "record_memory", True),
+            memory_min_score=_as_float(cmp, "memory_min_score", 8.5, lo=1.0, hi=10.0),
+            skip_memory_in_foreground=_as_bool(cmp, "skip_memory_in_foreground", True),
             daily_memory_write_cap=parse_cap_int(
-                cmp.get("daily_memory_write_cap"), 3, min_positive=0
+                cmp.get("daily_memory_write_cap"), 2, min_positive=0
             ),
             companion_delivery_wait_s=_as_float(
                 cmp, "companion_delivery_wait_s", 35.0, lo=1.0, hi=180.0

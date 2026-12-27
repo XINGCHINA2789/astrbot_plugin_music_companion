@@ -9,11 +9,10 @@
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
-from .core import PLUGIN_NAME, PLUGIN_VERSION, TAG
+from .core import PLUGIN_NAME, PLUGIN_VERSION
 from .core.companion_bridge import MusicCompanionBridge
 from .core.config import MusicCompanionConfig
 from .core.delivery import MusicCarrierDeliverer
@@ -23,7 +22,7 @@ from .core.source_bridge import MusicSourceBridge
 from .core.store import MusicCompanionStore
 
 try:
-    from astrbot.api import AstrBotConfig, logger
+    from astrbot.api import AstrBotConfig
     from astrbot.api.event import AstrMessageEvent, filter
     from astrbot.api.star import Context, Star, register
     from astrbot.core.utils.astrbot_path import get_astrbot_data_path
@@ -31,7 +30,6 @@ try:
     _HAS_ASTRBOT = True
 except ImportError:  # pragma: no cover - 脱离 AstrBot 的纯单测环境兜底
     _HAS_ASTRBOT = False
-    logger = logging.getLogger(TAG)
     AstrBotConfig = dict  # type: ignore[misc, assignment]
     AstrMessageEvent = Any  # type: ignore[misc, assignment]
     Context = Any  # type: ignore[misc, assignment]

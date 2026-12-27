@@ -369,16 +369,23 @@ class MusicSourceBridge:
 
         if "followed_artists" in channels and _src_ok("kg"):
             try:
-                kg = hub.client_of("kg")
-                fn = getattr(kg, "followed_new_songs", None)
-                if callable(fn):
-                    rows = await fn(20)
-                    for raw in rows or ():
-                        cand = _normalize_song_dict(raw, source="kg", channel="followed_artists")
-                        if cand:
-                            out.append(cand)
+                cookie_fn = getattr(cfg, "src_cookie", None)
+                kg_cookie = str(cookie_fn("kg") or "").strip() if callable(cookie_fn) else "unknown"
+                if kg_cookie:
+                    kg = hub.client_of("kg")
+                    fn = getattr(kg, "followed_new_songs", None)
+                    if callable(fn):
+                        rows = await fn(20)
+                        for raw in rows or ():
+                            cand = _normalize_song_dict(raw, source="kg", channel="followed_artists")
+                            if cand:
+                                out.append(cand)
             except Exception as exc:
-                logger.warning("%s 拉取酷狗关注歌手新歌失败（已跳过）：%s", TAG, exc)
+                msg = str(exc)
+                if any(tok in msg for tok in ("需登录", "未登录", "扫码", "login")):
+                    logger.debug("%s 酷狗未登录，跳过关注歌手新歌：%s", TAG, exc)
+                else:
+                    logger.warning("%s 拉取酷狗关注歌手新歌失败（已跳过）：%s", TAG, exc)
 
         if "interest_search" in channels and self.config.interests:
             kw = self._rng.choice(list(self.config.interests))

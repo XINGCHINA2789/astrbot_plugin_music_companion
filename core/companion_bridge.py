@@ -745,7 +745,7 @@ class MusicCompanionBridge:
             rendered_text=final_text,
         )
 
-    # ──────────── W2 / W3 与 MC 长期记忆闭环写入 ────────────
+    # ──────────── W2 / W3 与 MC 长期记忆闭环写入（对标 VW 防污染标准） ────────────
     async def record_music_activity_and_memory(
         self,
         song: SongCandidate,
@@ -754,18 +754,25 @@ class MusicCompanionBridge:
         score: float,
         taste_reason: str = "",
         user_id: str = "",
+        foreground: bool = False,
     ) -> MemoryWriteResult:
-        """将听歌/推歌体验幂等写入 PC（W2 MemoryPushPort + W3 RoleActivity）或 MC 兜底。"""
+        """将听歌/推歌体验幂等写入 PC（W3 RoleActivity + 防污染 W2 MemoryPushPort）或 MC 兜底。
+
+        防污染护栏（对标 video_watch Issue #23）：
+        1. 客观边界：写入 MC 长期记忆的正文强制带 `[第三方听歌记录，非角色亲身经历]` 前缀，
+           仅记录客观曲目元数据（平台/歌名/歌手/专辑），绝不写入含主观臆测的评语；
+        2. 晋升门槛：仅评分达到 `memory_min_score`（默认 8.5）的高分精选曲目才晋升写长期记忆；
+        3. 前台去重：默认 `skip_memory_in_foreground=True`，前台聊天中主动刷歌已由主对话进入
+           常规记忆摘要，不再重复写入 W2 长期记忆（仅记入不污染长期记忆的 W3 近期活动轨迹）；
+        4. 每日限额与低权重：默认每日最多写 2 条，权重压低至 0.38（静默）/ 0.44（分享）。
+        """
+        _ = taste_reason  # 主观听感评语绝不写入长期记忆，防止污染人物画像
         res = MemoryWriteResult()
         if not self.config.record_memory and not self.config.record_pc_activity:
             res.status = "disabled"
             return res
 
         cap = self.config.daily_memory_write_cap
-        if cap == 0:
-            res.status = "cap_disabled"
-            return res
-
         today = datetime.date.today().isoformat()
         ext_id = f"music_companion:{song.song_key}:{today}"
         res.external_event_id = ext_id
@@ -775,22 +782,53 @@ class MusicCompanionBridge:
             res.status = "already_recorded"
             return res
 
-        usage = await self._store.get_daily_usage(today)
-        if not is_unlimited_cap(cap) and usage["memory_writes"] >= cap:
-            res.status = "daily_cap_reached"
+        # 计算本轮是否允许晋升写入长期记忆（W2 / MC）
+        allow_long_term = (
+            self.config.record_memory
+            and cap != 0
+            and float(score) >= float(self.config.memory_min_score)
+            and not (foreground and self.config.skip_memory_in_foreground)
+        )
+        memory_skip_reason = ""
+        if self.config.record_memory and not allow_long_term:
+            if cap == 0:
+                memory_skip_reason = "cap_disabled"
+            elif foreground and self.config.skip_memory_in_foreground:
+                memory_skip_reason = "foreground_skipped"
+            else:
+                memory_skip_reason = "below_memory_min_score"
+
+        if allow_long_term:
+            usage = await self._store.get_daily_usage(today)
+            if not is_unlimited_cap(cap) and usage["memory_writes"] >= cap:
+                allow_long_term = False
+                memory_skip_reason = "daily_cap_reached"
+
+        if not allow_long_term and not self.config.record_pc_activity:
+            res.ok = memory_skip_reason == "already_recorded"
+            res.status = memory_skip_reason or "disabled"
             return res
 
         src_cn = SOURCE_LABELS.get(song.source, song.source)
         action_verb = "自己随手听了" if silent else "挑出来并分享了"
         description = f"{action_verb}一首{src_cn}歌曲：《{song.name}》- {song.artist}"[:160]
-        content = description
-        if taste_reason:
-            content = f"{description}。印象：{taste_reason}"[:600]
+        album_part = f"；专辑：《{song.album}》" if song.album else ""
+        url = song.canonical_url()
+        url_part = f"；链接：{url}" if url else ""
+        # W3 短期活动 checkpoint：仅含客观曲目元数据
+        w3_checkpoint = f"平台：{src_cn}；曲目：《{song.name}》；歌手：{song.artist}{album_part}{url_part}"[:240]
+        # W2 / MC 长期记忆正文：强制第三人称客观边界前缀 + 仅客观曲目元数据
+        w2_content = (
+            "听歌记录。以下文字仅记录听过的音乐曲目元数据，歌词内容与情感归属于音乐作品本身。 "
+            f"[第三方听歌记录，非角色亲身经历] {description}。"
+            f"平台：{src_cn}；曲目：《{song.name}》；歌手：{song.artist}{album_part}"
+        )[:600]
+        w2_importance = 0.38 if silent else 0.44
 
         now_utc = datetime.datetime.now(datetime.timezone.utc)
         api = self.discover_pc_api()
 
-        # 1. PC 在场：同时执行 W2（MemoryPushPort → MC）与 W3（RoleActivity）
+        # 1. PC 在场：按需执行 W2（高分长期记忆）与 W3（短期角色活动轨迹）
         if api is not None:
             target_ids = [user_id] if user_id else self._list_pc_target_ids(api)
             resolve_ctx = getattr(api, "mobile_target_context", None)
@@ -801,23 +839,38 @@ class MusicCompanionBridge:
                     triple = None
                 if isinstance(triple, tuple) and len(triple) == 3:
                     _session, application, target_ctx = triple
-                    if self.config.record_memory:
+                    if allow_long_term:
                         res.w2_pushed = await self._write_pc_w2_memory(
-                            api, application, target_ctx, song, content, score, now_utc, ext_id
+                            api,
+                            application,
+                            target_ctx,
+                            song,
+                            w2_content,
+                            w2_importance,
+                            silent,
+                            now_utc,
+                            ext_id,
                         )
                     if self.config.record_pc_activity:
                         res.w3_recorded = await self._write_pc_w3_activity(
-                            api, application, target_ctx, song, description, content, now_utc, ext_id
+                            api,
+                            application,
+                            target_ctx,
+                            song,
+                            description,
+                            w3_checkpoint,
+                            now_utc,
+                            ext_id,
                         )
 
-        # 2. MC 独立直写兜底（无 PC 或 W2 未生效时直接调用 memory_companion.record_persona_life）
-        if self.config.record_memory and not res.w2_pushed:
+        # 2. MC 独立直写兜底（无 PC 或 W2 未生效且通过晋升门槛时直接调用 memory_companion）
+        if allow_long_term and not res.w2_pushed:
             res.mc_direct_pushed = await self._write_mc_direct(
-                song, content, score, now_utc, ext_id, user_id=user_id
+                song, w2_content, w2_importance, silent, now_utc, ext_id, user_id=user_id
             )
 
-        if res.w2_pushed or res.w3_recorded or res.mc_direct_pushed:
-            backends = [
+        if res.w2_pushed or res.mc_direct_pushed:
+            mem_backends = [
                 name
                 for ok_flag, name in (
                     (res.w2_pushed, "pc_w2"),
@@ -826,11 +879,17 @@ class MusicCompanionBridge:
                 )
                 if ok_flag
             ]
-            await self._store.record_memory_write(ext_id, backend="+".join(backends))
+            await self._store.record_memory_write(ext_id, backend="+".join(mem_backends))
             res.ok = True
-            res.status = "+".join(backends)
+            res.status = "+".join(mem_backends)
+        elif res.w3_recorded:
+            res.ok = True
+            res.status = (
+                f"pc_w3_only:{memory_skip_reason}" if memory_skip_reason else "pc_w3_only"
+            )
         else:
-            res.status = "no_companion_backend"
+            res.ok = memory_skip_reason == "already_recorded"
+            res.status = memory_skip_reason or "no_companion_backend"
         return res
 
     async def _write_pc_w2_memory(
@@ -840,7 +899,8 @@ class MusicCompanionBridge:
         target_ctx: Any,
         song: SongCandidate,
         content: str,
-        score: float,
+        importance: float,
+        silent: bool,
         at: datetime.datetime,
         ext_id: str,
     ) -> bool:
@@ -868,15 +928,18 @@ class MusicCompanionBridge:
                     session_id="private_companion_v2:music_companion",
                     platform=song.source,
                     occurred_at=at.isoformat(timespec="seconds"),
-                    tags=("music_companion", song.source, "persona_life"),
+                    tags=("music_companion", song.source, "persona_life", "third_party_listened"),
                     metadata=(
                         ("event_type", "music_listen"),
                         ("song_key", song.song_key),
                         ("source_plugin", PLUGIN_NAME),
                         ("external_event_id", ext_id),
+                        ("detail_level", "title_only"),
+                        ("experience_boundary", "third_party_listened"),
+                        ("silent_listen", bool(silent)),
                     ),
                     confidence=0.85,
-                    importance=min(0.6, max(0.25, score / 20.0)),
+                    importance=importance,
                     context=target_ctx,
                     visibility="bot_self",
                 )
@@ -888,7 +951,8 @@ class MusicCompanionBridge:
                     "memory_id": f"music-{_sha256_short(ext_id)}",
                     "content": content,
                     "kind": "persona_life",
-                    "tags": ("music_companion", song.source, "persona_life"),
+                    "importance": importance,
+                    "tags": ("music_companion", song.source, "persona_life", "third_party_listened"),
                     "external_event_id": ext_id,
                     "source_plugin": PLUGIN_NAME,
                 }
@@ -897,7 +961,7 @@ class MusicCompanionBridge:
                 pushed = await pushed
             return bool(pushed)
         except Exception as exc:
-            logger.debug("%s PC W2 记忆推送跳过：%s", TAG, exc)
+            logger.warning("%s PC W2 记忆推送跳过：%s", TAG, exc)
             return False
 
     async def _write_pc_w3_activity(
@@ -917,14 +981,29 @@ class MusicCompanionBridge:
         act_id = f"music-listen-{_sha256_short(ext_id)}"
         try:
             rw_models = self._import_pc_v2_module(api, "role_work.models")
+            refs_mod = self._import_pc_v2_module(api, "foundation.refs")
             if rw_models is not None and hasattr(rw_models, "RoleActivity"):
                 activity_cls = getattr(rw_models, "RoleActivity")
                 state_enum = getattr(rw_models, "RoleActivityState")
+                owner_cls = getattr(refs_mod, "RoleOwnerRef", None) if refs_mod is not None else None
                 scope = getattr(target_ctx, "scope", None)
                 role_obj = getattr(getattr(target_ctx, "role_binding", None), "role", None)
-                role_id = str(getattr(role_obj, "subject_id", "") or "default")
+                role_id = str(getattr(role_obj, "subject_id", "") or "")
+                if scope is None or not role_id:
+                    return False
 
                 def _write_sync() -> bool:
+                    # 幂等检查：同日同曲目活动已存在则跳过重建
+                    if owner_cls is not None and callable(getattr(role_life, "activity", None)):
+                        try:
+                            owner = owner_cls(scope.installation_id, scope.bot_id, role_id)
+                            if role_life.activity(act_id, owner=owner) is not None:
+                                return True
+                        except KeyError:
+                            pass
+                        except Exception:
+                            pass
+
                     act = activity_cls(
                         activity_id=act_id,
                         role_id=role_id,
@@ -945,6 +1024,12 @@ class MusicCompanionBridge:
                         checkpoint=checkpoint[:240],
                         observed_at=at,
                     )
+                    notify_fn = getattr(application, "notify", None)
+                    if callable(notify_fn):
+                        try:
+                            notify_fn()
+                        except Exception:
+                            pass
                     return True
 
                 return await asyncio.to_thread(_write_sync)
@@ -965,14 +1050,15 @@ class MusicCompanionBridge:
                 return res is not False
             return False
         except Exception as exc:
-            logger.debug("%s PC W3 活动记录跳过：%s", TAG, exc)
+            logger.warning("%s PC W3 活动记录跳过：%s", TAG, exc)
             return False
 
     async def _write_mc_direct(
         self,
         song: SongCandidate,
         content: str,
-        score: float,
+        importance: float,
+        silent: bool,
         at: datetime.datetime,
         ext_id: str,
         *,
@@ -990,8 +1076,8 @@ class MusicCompanionBridge:
                 platform=song.source,
                 session_id="music_companion:standalone",
                 occurred_at=at.isoformat(timespec="seconds"),
-                tags=["music_companion", song.source, "persona_life"],
-                importance=min(0.6, max(0.25, score / 20.0)),
+                tags=["music_companion", song.source, "persona_life", "third_party_listened"],
+                importance=importance,
                 confidence=0.85,
                 external_event_id=ext_id,
                 idempotency_key=ext_id,
@@ -1001,9 +1087,12 @@ class MusicCompanionBridge:
                     "song_key": song.song_key,
                     "external_event_id": ext_id,
                     "idempotency_key": ext_id,
+                    "detail_level": "title_only",
+                    "experience_boundary": "third_party_listened",
+                    "silent_listen": bool(silent),
                 },
             )
             return bool(pushed_id)
         except Exception as exc:
-            logger.debug("%s MC 独立直写跳过：%s", TAG, exc)
+            logger.warning("%s MC 独立直写跳过：%s", TAG, exc)
             return False

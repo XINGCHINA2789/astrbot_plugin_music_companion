@@ -409,7 +409,11 @@ async def test_pc_mc_full_integration_and_standalone_fallback(tmp_path: Path) ->
         cfg_pc = MusicCompanionConfig.from_mapping(
             {
                 "delivery": {"share_carrier_mode": "smart_file_card_link", "keep_temp_file_s": 10},
-                "companion": {"companion_mode": "auto", "role_gate_mode": "auto"},
+                "companion": {
+                    "companion_mode": "auto",
+                    "role_gate_mode": "auto",
+                    "memory_min_score": 7.5,
+                },
             }
         )
         sb = MusicSourceBridge(_FakeCtx(), cfg_pc, music_hub_service=_FakeMusicHubService())
@@ -468,7 +472,7 @@ async def test_pc_mc_full_integration_and_standalone_fallback(tmp_path: Path) ->
             {
                 "proactive": {"standalone_quiet_hours": ""},
                 "delivery": {"share_carrier_mode": "smart_file_card_link", "keep_temp_file_s": 10},
-                "companion": {"companion_mode": "auto"},
+                "companion": {"companion_mode": "auto", "memory_min_score": 7.5},
             }
         )
         sb2 = MusicSourceBridge(_FakeCtx(), cfg_std, music_hub_service=_FakeMusicHubService())
@@ -715,7 +719,7 @@ async def test_foreground_tool_no_duplicate_text_and_pc_governance_no_ooc_fallba
             role_gate=gate,
         )
 
-        # 1) 前台工具触发 + message_only -> 绝不抢发多余气泡、绝不下载、直接返回链接给本尊回复并写记忆
+        # 1) 前台工具触发 + message_only -> 绝不抢发多余气泡、绝不下载、默认跳过重复写入长期记忆
         r_fg = await orch.run_once(
             bypass_browse_gate=True,
             ignore_foreground_busy=True,
@@ -730,7 +734,8 @@ async def test_foreground_tool_no_duplicate_text_and_pc_governance_no_ooc_fallba
         assert sent_msgs == []
         assert pc_contacts == []
         assert resolve_called["count"] == 0
-        assert len(w2_calls) == 1
+        assert w2_calls == []
+        assert r_fg.memory_result is not None and r_fg.memory_result.w3_recorded is True
 
         # 2) 后台定时推送且 PC 治理拒绝 -> 严格尊重 PC 拒绝，绝不降级发 standalone 小模型气泡！
         r_bg = await orch.run_once(
@@ -743,5 +748,85 @@ async def test_foreground_tool_no_duplicate_text_and_pc_governance_no_ooc_fallba
         assert r_bg.text_result.channel == "private_companion"
         assert sent_msgs == []
         await dlv.close()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_memory_anti_pollution_gates_boundary_and_daily_cap(tmp_path: Path) -> None:
+    """回归：对标 VW 防污染护栏——高分门槛、前台免重复、纯客观边界无主观评语、每日上限 2 条。"""
+    mc_calls: list[dict[str, Any]] = []
+
+    class _FakeMc:
+        async def record_persona_life(self, **kw: Any) -> str:
+            mc_calls.append(kw)
+            return f"mc-{len(mc_calls)}"
+
+    store = MusicCompanionStore(tmp_path / "mem.db")
+    await store.initialize()
+    try:
+        cfg = MusicCompanionConfig.from_mapping(
+            {
+                "companion": {
+                    "record_memory": True,
+                    "record_pc_activity": False,
+                    "memory_min_score": 8.5,
+                    "skip_memory_in_foreground": True,
+                    "daily_memory_write_cap": 2,
+                }
+            }
+        )
+        bridge = MusicCompanionBridge(None, cfg, store, mc_bridge_override=_FakeMc())
+        s1 = SongCandidate(source="ncm", sid="1001", name="难念的经", artist="周华健", album="生·生活")
+        s2 = SongCandidate(source="ncm", sid="1002", name="当年情", artist="张国荣", album="戏魅")
+        s3 = SongCandidate(source="ncm", sid="1003", name="海阔天空", artist="Beyond")
+
+        # 1) 低于 8.5 分 -> 拒绝晋升长期记忆
+        r_low = await bridge.record_music_activity_and_memory(
+            s1, silent=False, score=8.0, taste_reason="不应出现的主观评语"
+        )
+        assert r_low.ok is False
+        assert r_low.status == "below_memory_min_score"
+        assert mc_calls == []
+
+        # 2) 前台高分 -> 默认跳过长期记忆避免与主对话重复
+        r_fg = await bridge.record_music_activity_and_memory(
+            s1, silent=False, score=9.5, taste_reason="不应出现的主观评语", foreground=True
+        )
+        assert r_fg.ok is False
+        assert r_fg.status == "foreground_skipped"
+        assert mc_calls == []
+
+        # 3) 后台高分分享 -> 写入纯客观边界记录，绝不含主观评语，权重严格为 0.44
+        r_hi1 = await bridge.record_music_activity_and_memory(
+            s1,
+            silent=False,
+            score=9.2,
+            taste_reason="能勾住你偏好沧桑共情的耳朵",
+            foreground=False,
+        )
+        assert r_hi1.ok is True
+        assert len(mc_calls) == 1
+        c1 = mc_calls[0]
+        assert "[第三方听歌记录，非角色亲身经历]" in c1["content"]
+        assert "勾住你偏好" not in c1["content"]
+        assert "third_party_listened" in c1["tags"]
+        assert c1["importance"] == 0.44
+
+        # 4) 后台高分静默 -> 写入权重严格为 0.38，达到每日上限 2 条
+        r_hi2 = await bridge.record_music_activity_and_memory(
+            s2, silent=True, score=8.8, taste_reason="主观评语", foreground=False
+        )
+        assert r_hi2.ok is True
+        assert len(mc_calls) == 2
+        assert mc_calls[1]["importance"] == 0.38
+
+        # 5) 当日第 3 首高分 -> 被每日上限 2 条拦截
+        r_cap = await bridge.record_music_activity_and_memory(
+            s3, silent=False, score=9.8, foreground=False
+        )
+        assert r_cap.ok is False
+        assert r_cap.status == "daily_cap_reached"
+        assert len(mc_calls) == 2
     finally:
         await store.close()

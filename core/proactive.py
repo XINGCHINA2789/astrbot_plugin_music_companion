@@ -468,6 +468,7 @@ class MusicProactiveOrchestrator:
                         score=score,
                         taste_reason=taste_reason,
                         user_id=user_id,
+                        foreground=reply_in_foreground,
                     )
                     self._last_status = "shared"
                     return ListenRunResult(
@@ -512,6 +513,7 @@ class MusicProactiveOrchestrator:
                     score=score,
                     taste_reason=taste_reason,
                     user_id=user_id,
+                    foreground=reply_in_foreground,
                 )
                 self._last_status = "listened_silent"
             else:
