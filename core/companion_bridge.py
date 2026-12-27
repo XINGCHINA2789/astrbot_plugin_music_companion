@@ -537,7 +537,10 @@ class MusicCompanionBridge:
         contact_intent_cls = getattr(contact_mod, "ContactIntent", None) or getattr(
             pro_mod, "ContactIntent", None
         )
-        if not (pro_mod and contact_intent_cls and src_mod and ref_mod and gov_mod):
+        gov_state_cls = getattr(src_mod, "GovernanceState", None) or getattr(
+            gov_mod, "GovernanceState", None
+        )
+        if not (pro_mod and contact_intent_cls and src_mod and ref_mod and gov_state_cls):
             return False, "", "pc_v2_modules_unavailable"
 
         # 核对私聊授权（非私聊或被 PC 拒绝则跳过）
@@ -605,7 +608,7 @@ class MusicCompanionBridge:
             audience=target_ctx.audience,
             content_hash=content_hash,
             payload=payload_json,
-            state=gov_mod.GovernanceState.ACTIVE,
+            state=gov_state_cls.ACTIVE,
             governance_revision=1,
         )
         pub_res = application.proactive.sources.publish(source_record, observed_at=at)
