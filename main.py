@@ -153,12 +153,12 @@ class MusicCompanionPlugin(Star):
         carrier: str = "",
         dry_run: bool = False,
     ) -> str:
-        """当用户让你「去刷会儿歌 / 听点歌分享给我 / 找首无损好歌发我」时立即调用，执行多音源发现→去重→评分→按载体配置发无加密音频文件或音乐卡片，并同步写入记忆。
+        """当用户让你「去刷会儿歌 / 听点歌分享给我 / 找首好歌发我」时立即调用，执行多音源发现→去重→评分→按载体配置发链接或无加密音频文件，并同步写入记忆。本工具不会抢发额外推荐语气泡，拿到返回结果后请直接在当前对话中用你自己的自然口吻推荐歌曲并附上歌曲链接；仅在用户明确要音频文件时才传 carrier="file_only"。
 
         Args:
             keyword(string): 可选，听歌主题、歌手或风格关键词；留空则按日推/FM/歌单自然刷歌
             source(string): 音源范围，可选 all（全音源）、ncm（网易云）、qq（QQ音乐）、kg（酷狗）
-            carrier(string): 可选载体覆盖，如 smart_file_card_link / file_only / card_only / voice_only / message_only / off；留空按插件配置
+            carrier(string): 可选载体覆盖，如 message_only（仅返回链接由你回复）/ file_only（发无加密音频文件）/ card_only / voice_only / smart_file_card_link / off；留空按插件配置
             dry_run(boolean): 为 true 时仅演练选歌评分，不真正外发文件或写入记忆
         """
         await self._ensure_initialized()
@@ -177,6 +177,7 @@ class MusicCompanionPlugin(Star):
             dry_run=bool(dry_run),
             bypass_browse_gate=True,
             ignore_foreground_busy=True,
+            reply_in_foreground=True,
             target_umos_override=[umo] if umo else None,
             user_id=sender_id,
         )

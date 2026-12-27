@@ -69,6 +69,8 @@ class ListenRunResult:
         if self.text_result is not None:
             out["share_channel"] = self.text_result.channel
             out["share_reason"] = self.text_result.reason
+            if self.text_result.channel == "foreground_reply":
+                out["reply_in_foreground"] = True
         if self.carrier_results:
             out["carriers"] = [
                 {
@@ -272,6 +274,7 @@ class MusicProactiveOrchestrator:
         ignore_foreground_busy: bool = False,
         respect_min_gap: bool = False,
         is_background: bool = False,
+        reply_in_foreground: bool = False,
         target_umos_override: list[str] | None = None,
         user_id: str = "",
     ) -> ListenRunResult:
@@ -415,15 +418,24 @@ class MusicProactiveOrchestrator:
 
             if want_share:
                 carrier_will_follow = eff_carrier not in ("off", "message_only")
-                text_res = await self._companion_bridge.submit_proactive_text(
-                    picked,
-                    taste_reason=taste_reason,
-                    quality_label=self.config.preferred_quality
-                    if self.config.preferred_quality != "auto"
-                    else "",
-                    carrier_will_follow=carrier_will_follow,
-                    target_umos_override=target_umos_override,
-                )
+                if reply_in_foreground:
+                    # 前台聊天中由 LLM 工具触发：主对话本尊马上就会自然回复，绝不抢发多余推荐语气泡！
+                    text_res = ProactiveTextResult(
+                        accepted=True,
+                        channel="foreground_reply",
+                        reason="deferred_to_foreground_llm",
+                        confirmed_umos=list(target_umos_override or []),
+                    )
+                else:
+                    text_res = await self._companion_bridge.submit_proactive_text(
+                        picked,
+                        taste_reason=taste_reason,
+                        quality_label=self.config.preferred_quality
+                        if self.config.preferred_quality != "auto"
+                        else "",
+                        carrier_will_follow=carrier_will_follow,
+                        target_umos_override=target_umos_override,
+                    )
 
                 carrier_results: list[CarrierDeliveryResult] = []
                 # 零孤儿顺序：只有文案确认送达的 UMO 才附发无加密母带文件/卡片/语音！

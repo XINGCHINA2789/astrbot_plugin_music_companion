@@ -310,7 +310,13 @@ class MusicCompanionBridge:
                 quality_label=quality_label,
                 carrier_will_follow=carrier_will_follow,
             )
-            if res.accepted or self.config.companion_mode == "pc_only":
+            # 当 PC 已就绪且绑定了目标（非 no_pc_targets）时，严格尊重 PC 治理/冷却/送达结果，
+            # 绝不偷偷降级到独立小模型抢发 OOC 气泡；仅无 PC 或未配对目标时走通用降级。
+            if (
+                res.accepted
+                or self.config.companion_mode == "pc_only"
+                or res.reason != "no_pc_targets"
+            ):
                 return res
 
         return await self._submit_via_standalone(
@@ -402,7 +408,7 @@ class MusicCompanionBridge:
                         uid=uid,
                     )
                 except Exception as exc:
-                    logger.debug("%s PC v2 原生 proactive.contact 失败：%s", TAG, exc)
+                    logger.warning("%s PC v2 原生 proactive.contact 失败：%s", TAG, exc)
                     last_reason = f"pc_v2_contact_error:{type(exc).__name__}"
                     continue
             elif callable(simple_submit_fn):
@@ -469,6 +475,45 @@ class MusicCompanionBridge:
             )
         return ProactiveTextResult(accepted=False, channel="private_companion", reason=last_reason)
 
+    async def _resolve_pc_role_instruction(
+        self, *, api: Any, application: Any, target_ctx: Any
+    ) -> str:
+        """按 private_companion 7.x 契约提取当前绑定角色的原始 role_instruction。"""
+        controller = getattr(api, "controller", None)
+        native_ext = getattr(controller, "native_extensions", None) if controller is not None else None
+        persona_guard = getattr(native_ext, "persona_guard", None) if native_ext is not None else None
+        if callable(persona_guard):
+            try:
+                persona = persona_guard(target_ctx.scope, getattr(target_ctx, "role_binding", None))
+                if inspect.isawaitable(persona):
+                    persona = await persona
+                if isinstance(persona, dict):
+                    prompt = str(persona.get("prompt") or "").strip()
+                    if prompt:
+                        return prompt
+            except Exception as exc:
+                logger.warning("%s PC persona_guard 提取角色指令失败（尝试兜底）：%s", TAG, exc)
+
+        schedule = getattr(application, "contact_schedule", None)
+        latest_fn = getattr(schedule, "latest_conversation", None) if schedule is not None else None
+        if callable(latest_fn):
+            try:
+                latest = latest_fn(target_ctx)
+                if inspect.isawaitable(latest):
+                    latest = await latest
+                raw_prompt = (
+                    latest.get("role_instruction")
+                    if isinstance(latest, dict)
+                    else getattr(latest, "role_instruction", "")
+                )
+                if isinstance(raw_prompt, str) and raw_prompt.strip():
+                    return raw_prompt.strip()
+            except Exception as exc:
+                logger.warning("%s PC contact_schedule 提取角色指令失败：%s", TAG, exc)
+
+        fallback = await resolve_host_persona_prompt(self._context)
+        return fallback or "你是一个温暖自然、热爱音乐的陪伴者。"
+
     async def _submit_via_pc_v2_native(
         self,
         *,
@@ -484,28 +529,77 @@ class MusicCompanionBridge:
         import json as _json
 
         pro_mod = self._import_pc_v2_module(api, "proactive.models")
+        contact_mod = self._import_pc_v2_module(api, "proactive.contact_models")
         src_mod = self._import_pc_v2_module(api, "sources.models")
         ref_mod = self._import_pc_v2_module(api, "foundation.refs")
         gov_mod = self._import_pc_v2_module(api, "governance.models")
-        if not (pro_mod and src_mod and ref_mod and gov_mod):
+        exec_mod = self._import_pc_v2_module(api, "execution.models")
+        contact_intent_cls = getattr(contact_mod, "ContactIntent", None) or getattr(
+            pro_mod, "ContactIntent", None
+        )
+        if not (pro_mod and contact_intent_cls and src_mod and ref_mod and gov_mod):
             return False, "", "pc_v2_modules_unavailable"
 
+        # 核对私聊授权（非私聊或被 PC 拒绝则跳过）
+        denied_fn = getattr(application.proactive, "proactive_denied", None)
         at = datetime.datetime.now(datetime.timezone.utc)
+        if callable(denied_fn):
+            try:
+                denied = denied_fn(target_ctx, at=at)
+                if inspect.isawaitable(denied):
+                    denied = await denied
+                if denied:
+                    return False, "", "proactive_denied"
+            except TypeError:
+                try:
+                    denied = denied_fn(target_ctx)
+                    if inspect.isawaitable(denied):
+                        denied = await denied
+                    if denied:
+                        return False, "", "proactive_denied"
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+        role_instruction = await self._resolve_pc_role_instruction(
+            api=api, application=application, target_ctx=target_ctx
+        )
+        if len(role_instruction) > 65000:
+            role_instruction = role_instruction[:65000]
+
         expires_at = at + datetime.timedelta(hours=2)
-        payload_json = _json.dumps(payload, ensure_ascii=False, sort_keys=True)
-        content_hash = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+        encode_fn = getattr(exec_mod, "encode", None) if exec_mod is not None else None
+        digest_fn = getattr(exec_mod, "digest", None) if exec_mod is not None else None
+        payload_json = (
+            encode_fn(payload)
+            if callable(encode_fn)
+            else _json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        )
+        content_hash = (
+            digest_fn(payload_json)
+            if callable(digest_fn)
+            else hashlib.sha256(str(payload_json).encode("utf-8")).hexdigest()
+        )
         ctx_key = str(getattr(target_ctx, "key", None) or uid)
         seed = _sha256_short(f"{ctx_key}:{song.song_key}:{at.isoformat()}")
         source_id = f"music-share-{seed}"
 
-        source_ref = ref_mod.SourceRef(
-            source_id=source_id,
-            source_type="external.music_share",
-            scope=target_ctx.scope,
-            version=ref_mod.VersionRef(f"music:{song.song_key}", 1),
-            issued_at=at,
-            expires_at=expires_at,
-        )
+        # 兼容 PC 7.x SourceRef(owner=...) 与旧/测试桩 SourceRef(source_type=...)
+        src_ref_params = inspect.signature(ref_mod.SourceRef).parameters
+        src_ref_kw: dict[str, Any] = {
+            "source_id": source_id,
+            "scope": target_ctx.scope,
+            "version": ref_mod.VersionRef(f"music-{seed}", 1),
+            "issued_at": at,
+            "expires_at": expires_at,
+        }
+        if "owner" in src_ref_params:
+            src_ref_kw["owner"] = "music_companion"
+        elif "source_type" in src_ref_params:
+            src_ref_kw["source_type"] = "external.music_share"
+        source_ref = ref_mod.SourceRef(**src_ref_kw)
+
         source_record = src_mod.SourceRecord(
             reference=source_ref,
             audience=target_ctx.audience,
@@ -530,16 +624,37 @@ class MusicCompanionBridge:
             evidence,
             1.0,
         )
-        intent = pro_mod.ContactIntent("music_share", thought)
-        result = await application.proactive.contact(
+        intent = contact_intent_cls("chat", thought)
+
+        contact_fn = application.proactive.contact
+        contact_params = inspect.signature(contact_fn).parameters
+        contact_kw: dict[str, Any] = {"selection_seed": opportunity.opportunity_id}
+        if "role_instruction" in contact_params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in contact_params.values()
+        ):
+            contact_kw["role_instruction"] = role_instruction
+        result = await contact_fn(
             target_ctx,
             opportunity,
             (intent,),
-            selection_seed=opportunity.opportunity_id,
+            **contact_kw,
         )
         ok = bool(getattr(result, "is_success", getattr(result, "accepted", True)))
-        contact_id = str(getattr(result, "contact_id", "") or getattr(result, "task_id", "") or "")
-        reason = str(getattr(result, "reason", "ok" if ok else "contact_rejected"))
+        val = getattr(result, "value", None)
+        contact_id = str(
+            getattr(result, "contact_id", "")
+            or getattr(result, "task_id", "")
+            or (val.get("contact_id") if isinstance(val, dict) else getattr(val, "contact_id", ""))
+            or (val.get("task_id") if isinstance(val, dict) else getattr(val, "task_id", ""))
+            or ""
+        )
+        err_obj = getattr(result, "error", None)
+        reason = str(
+            getattr(result, "reason", "")
+            or getattr(err_obj, "code", "")
+            or getattr(err_obj, "message", "")
+            or ("ok" if ok else "contact_rejected")
+        )
         return ok, contact_id, reason
 
     async def _submit_via_standalone(

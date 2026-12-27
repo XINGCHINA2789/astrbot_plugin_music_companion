@@ -629,3 +629,119 @@ async def test_music_hub_real_contract_duration_playlist_and_raw_size() -> None:
     assert stream is not None
     assert stream.size_bytes == 170261522
     assert stream.quality_label == "超清母带"
+
+
+@pytest.mark.asyncio
+async def test_foreground_tool_no_duplicate_text_and_pc_governance_no_ooc_fallback(tmp_path: Path) -> None:
+    """回归：前台刷歌不抢发推荐语、不触发下载；PC 治理拒绝时不降级发 standalone OOC 气泡。"""
+    sent_msgs: list[tuple[str, Any]] = []
+    pc_contacts: list[dict[str, Any]] = []
+    w2_calls: list[Any] = []
+    resolve_called = {"count": 0}
+
+    class _FakeNcm:
+        async def daily_recommend(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "source": "ncm",
+                    "sid": "187215",
+                    "name": "难念的经",
+                    "artist": "周华健",
+                    "duration": "04:47",
+                    "dtMs": 287000,
+                }
+            ]
+
+        async def song_url_best(self, *_a: Any, **_kw: Any) -> dict[str, Any]:
+            resolve_called["count"] += 1
+            return {"url": "https://example.com/a.flac", "ext": "flac"}
+
+    class _FakeHub:
+        config = types.SimpleNamespace(src_enabled=lambda s: s == "ncm")
+
+        def client_of(self, _src: str) -> Any:
+            return _FakeNcm()
+
+    class _DeniedProactive:
+        def is_authorized(self, _ctx: Any) -> bool:
+            return False
+
+        async def submit_external_share(self, **kw: Any) -> dict[str, Any]:
+            pc_contacts.append(kw)
+            return {"accepted": False, "reason": "proactive_denied"}
+
+    class _FakeApp:
+        proactive = _DeniedProactive()
+        memory_push = types.SimpleNamespace(push=lambda rec: w2_calls.append(rec) or "mem-1")
+        role_life = types.SimpleNamespace(add_activity=lambda _a: True)
+
+        def role_state_snapshot(self, _ctx: Any) -> dict[str, bool]:
+            return {"sleeping": False, "busy": False, "dnd": False, "share_cooldown": False}
+
+    class _FakePcApi:
+        def list_target_user_ids(self) -> list[str]:
+            return ["10001"]
+
+        def mobile_target_context(self, uid: str) -> tuple[Any, Any, Any]:
+            scope = types.SimpleNamespace(platform="aiocqhttp", native_scope_id=uid)
+            tctx = types.SimpleNamespace(scope=scope, role_binding=None)
+            return None, _FakeApp(), tctx
+
+    class _FakeCtx:
+        async def send_message(self, umo: str, chain: Any) -> bool:
+            sent_msgs.append((umo, chain))
+            return True
+
+    store = MusicCompanionStore(tmp_path / "fg.db")
+    await store.initialize()
+    try:
+        cfg = MusicCompanionConfig.from_mapping(
+            {
+                "delivery": {"share_carrier_mode": "message_only", "include_url_in_text": True},
+                "companion": {"companion_mode": "auto", "role_gate_mode": "auto"},
+            }
+        )
+        sb = MusicSourceBridge(_FakeCtx(), cfg, music_hub_service=_FakeHub())
+        dlv = MusicCarrierDeliverer(_FakeCtx(), cfg, sb, tmp_path / "dl", allow_private_hosts=True)
+        bridge = MusicCompanionBridge(_FakeCtx(), cfg, store, pc_api_override=_FakePcApi())
+        gate = MusicRoleGate(cfg, bridge)
+        orch = MusicProactiveOrchestrator(
+            context=_FakeCtx(),
+            config=cfg,
+            store=store,
+            source_bridge=sb,
+            deliverer=dlv,
+            companion_bridge=bridge,
+            role_gate=gate,
+        )
+
+        # 1) 前台工具触发 + message_only -> 绝不抢发多余气泡、绝不下载、直接返回链接给本尊回复并写记忆
+        r_fg = await orch.run_once(
+            bypass_browse_gate=True,
+            ignore_foreground_busy=True,
+            reply_in_foreground=True,
+            target_umos_override=["aiocqhttp:FriendMessage:10001"],
+            user_id="10001",
+        )
+        tool_out = r_fg.to_tool_dict()
+        assert tool_out["ok"] is True
+        assert tool_out["reply_in_foreground"] is True
+        assert tool_out["song"]["url"] == "https://music.163.com/song?id=187215"
+        assert sent_msgs == []
+        assert pc_contacts == []
+        assert resolve_called["count"] == 0
+        assert len(w2_calls) == 1
+
+        # 2) 后台定时推送且 PC 治理拒绝 -> 严格尊重 PC 拒绝，绝不降级发 standalone 小模型气泡！
+        r_bg = await orch.run_once(
+            is_background=True,
+            bypass_browse_gate=True,
+            target_umos_override=["aiocqhttp:FriendMessage:10001"],
+        )
+        assert r_bg.status == "share_not_delivered"
+        assert r_bg.text_result is not None
+        assert r_bg.text_result.channel == "private_companion"
+        assert sent_msgs == []
+        await dlv.close()
+    finally:
+        await store.close()

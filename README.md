@@ -261,6 +261,10 @@ pytest -p no:cacheprovider -v tests/
 
 ## 🧾 更新日志
 
+- **`v0.1.4`**（2026-12-27）：
+  - 优化前台 LLM 工具 `music_hub_proactive_browse` 交互体验：主人在聊天中主动触发刷歌时不再由插件额外抢发独立推荐语气泡（消除“发两遍 + OOC”），由主对话角色用自身口吻直接回复歌曲信息与链接；需要文件时可单次传 `carrier="file_only"` 静默附发无加密音频文件；
+  - 完整对齐 `private_companion` 7.x 后台主动联系（Path 1A）原生契约：`proactive.contact_models.ContactIntent("chat", ...)`、`SourceRef(owner=...)`、`execution.models.encode/digest` 与 `persona_guard` 角色指令 `role_instruction` 透传；
+  - 增加 PC 治理保护：已安装并绑定 `private_companion` 时严格尊重其冷却/授权结果，绝不在后台降级发送割裂人格的独立推送消息。
 - **`v0.1.3`**（2026-12-27）：
   - 修复桥接 `music_hub` 时因歌曲字典 `duration` 为 `"MM:SS"` 字符串（毫秒字段为 `dtMs`）导致候选归一化抛出 `ValueError` 并静默返回 `no_candidates` 的缺陷；
   - 修复推荐歌单通道优先调用 `music_hub` 网易云客户端 `playlist_songs` 获取曲目列表；
